@@ -23,23 +23,32 @@ config image is regenerated.
 
 1. Pick a stable lower-case `id` (it names the folder, the config key, and the cache file).
 2. Create `src/dashboards/<id>/` modelled on the closest existing dashboard
-   (`clock` needs no network; `weather` fetches JSON):
+   (`clock` is local-only; `weather` supports both a direct API and the server):
    - `model.hpp`: `struct Model` with fixed-size fields only (char arrays, integers,
      fixed arrays), at most 4 KiB, and `kSchemaVersion`. Bump the version whenever the
-     layout changes, so old caches are discarded.
+     layout changes, so old caches are discarded and the server sees the new version.
    - `view.cpp`: draw only inside the canvas you are given, using `ui/` components (cards,
      icons, value styles) and the rules in `.github/instructions/ui.instructions.md`. No
      Arduino headers, no I/O, no clock reads (use the `ViewContext` time).
-   - `source.cpp`: fetch through `hal::Net` only; validate every field; return a
-     `FetchStatus` for every failure instead of partially filling the model. Read settings
-     from the `core::Settings` you receive, never from globals. Omit network work and set
-     `needs_network = false` if the data is local.
+   - Choose the data source(s) ("Data sources" in `DESIGN.md`). Ask the user if unclear:
+     direct suits small public APIs without OAuth; server suits OAuth, private
+     credentials, merged services, or heavy processing.
+     - Direct: `direct.cpp` with `fetch_direct`, using `hal::Net` only, and the source
+       name added to `direct_sources`.
+     - Server: `parse.cpp` (portable, validates the `data` object field by field) and
+       `server.schema.json` describing that object; add a unit test for `parse` with
+       valid, missing-field, and wrong-type payloads, and a sample payload for
+       `tools/sample-server.py`.
+     - Local data only: `local`, and no network functions.
+     In every path return a `FetchStatus` for every failure instead of partially filling
+     the model, and read settings from the `core::Settings` you receive, never globals.
    - `sample.cpp`: realistic sample models, including long text, so the preview shows
      worst-case layouts.
 3. Add one line to `src/dashboards/registry.cpp`.
 4. Add an entry to `config/device.example.json` (and your `config/device.json`), with
-   its `settings` and an optional `schedule` override.
-5. API keys or tokens go in `settings` in `config/device.json` only.
+   its `settings` (including `source`) and an optional `schedule` override.
+5. API keys or tokens go in `settings` (direct) or `server.token` in `config/device.json`
+   only.
 
 ## Remove a dashboard
 

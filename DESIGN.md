@@ -23,34 +23,40 @@ src/
   hal/               device only: panel, buttons, battery, RTC, Wi-Fi, HTTP,
                      storage, time                                           (Arduino)
   core/              portable: config model + parser, scheduler, app state,
-                     dashboard interface, registry                           (no Arduino)
+                     dashboard interface, registry, server envelope check    (no Arduino)
   ui/                portable: canvas, layout grid, top bar, cards, icons,
                      standard states (stale, error, empty)                   (no Arduino)
   dashboards/
     registry.cpp     the one list of compiled-in dashboards
-    clock/           model.hpp  view.cpp  source.cpp  sample.cpp
-    weather/         model.hpp  view.cpp  source.cpp  sample.cpp
+    clock/           model.hpp  view.cpp  sample.cpp                (local data only)
+    weather/         model.hpp  view.cpp  parse.cpp  direct.cpp  sample.cpp
+                     server.schema.json  (payload contract for the server source)
   firmware.cpp       device entry point -> app::run()
   preview.cpp        Windows entry point -> renders every dashboard x state
-test/                Unity tests for core/ (native environment)
+test/                Unity tests for core/ and each dashboard's parse.cpp (native)
 config/
   device.example.json   tracked template
   device.json           your real configuration and secrets (git-ignored)
+tools/
+  sample-server.py   local reference server for the server data source (phase 5)
 ```
 
 Build environments: `e1001` compiles everything except `preview.cpp` and the `sample.cpp`
-files; "Preview" lists what `preview` compiles. `core/` and `ui/` compile in both, so they
-include no Arduino, ESP-IDF, or network headers (`hal::Net` is only forward-declared there).
+files; "Preview" lists what `preview` compiles. `core/`, `ui/`, and each dashboard's
+`parse.cpp` compile in both, so they include no Arduino, ESP-IDF, or network headers
+(`hal::Net` is only forward-declared there; ArduinoJson is portable and allowed).
 
 ## Dashboard contract
 
-Each dashboard is a folder with four parts and a namespace of its own:
+Each dashboard is a folder with these parts and a namespace of its own:
 
 | File | Builds for | Responsibility |
 |---|---|---|
 | `model.hpp` | both | `struct Model`: fixed-size, trivially copyable data shown on screen (no pointers, no `String`), plus `kSchemaVersion` |
 | `view.cpp` | both | `draw(const Model&, ui::Canvas&, const ui::ViewContext&)`; pure drawing |
-| `source.cpp` | device | `fetch(const core::Settings& settings, hal::Net&, Model& out) -> FetchStatus` |
+| `parse.cpp` | both | `parse(JsonObjectConst data, Model& out) -> FetchStatus`: validates and maps the dashboard's own JSON payload; used for the server source and unit-tested on Windows. Omit for local-only dashboards |
+| `direct.cpp` | device | `fetch_direct(const core::Settings&, hal::Net&, Model& out) -> FetchStatus`: calls a public API directly and maps it into the model. Omit if the dashboard is server-only or local |
+| `server.schema.json` | docs | JSON Schema of the `data` object a server must return; required when `parse.cpp` exists |
 | `sample.cpp` | preview | sample `Model` values for the preview |
 
 The registry adapts each folder to one interface:
@@ -60,29 +66,33 @@ namespace core {
 enum class FetchStatus : uint8_t { ok, no_network, timeout, http_error, parse_error, bad_settings };
 
 struct DashboardInfo {
-  const char* id;        // stable key used in config and cache files, e.g. "weather"
+  const char* id;        // stable key used in config, cache files, and server URLs, e.g. "weather"
   const char* title;     // shown in the top bar
   uint16_t icon;         // Open Iconic glyph
   size_t model_size;     // <= kMaxModelBytes (4 KiB)
   uint16_t schema_version;
-  bool needs_network;    // false -> never wakes Wi-Fi (e.g. clock)
+  const char* const* direct_sources;  // names accepted in settings.source, e.g. {"open-meteo", nullptr}
 };
 
 struct DashboardOps {    // function table; no virtual dispatch or heap needed
   DashboardInfo info;
-  FetchStatus (*fetch)(const Settings&, hal::Net&, void* model);         // device only
+  FetchStatus (*fetch_direct)(const Settings&, hal::Net&, void* model);  // device only; nullptr if none
+  FetchStatus (*parse)(JsonObjectConst data, void* model);               // nullptr if no server support
+  FetchStatus (*local)(const ViewContext&, void* model);                 // nullptr unless local data (clock)
   void (*draw)(const void* model, ui::Canvas&, const ui::ViewContext&);
 };
 }
 ```
 
+A dashboard with neither `fetch_direct` nor `parse` never wakes Wi-Fi.
+
 Isolation rules enforced by the framework, not by each dashboard:
 
 - **Drawing area.** `draw` receives a canvas clipped to the content area below the top bar;
   it cannot draw over the bar or outside its area.
-- **Time budget.** `fetch` runs with a deadline (default 15 s); the HTTP wrapper enforces
-  connect/read timeouts and a maximum body size. Dashboards never touch Wi-Fi, sleep, the
-  panel, or buttons.
+- **Time budget.** Each fetch (direct or server) runs with a deadline (default 15 s); the
+  HTTP wrapper enforces connect/read timeouts and a maximum body size. Dashboards never
+  touch Wi-Fi, sleep, the panel, or buttons.
 - **Data.** A dashboard writes only its own `Model` buffer. The framework stores it in its
   own cache file and discards it if the size or schema version does not match.
 - **Failure.** On a fetch error the framework keeps the last good model and shows it with a
@@ -90,6 +100,59 @@ Isolation rules enforced by the framework, not by each dashboard:
   the `FetchStatus`. The sleep cycle continues normally.
 - **Removal.** Deleting a folder and its registry line removes it; configuration entries
   with an unknown `id` are ignored with a warning on the status page.
+
+## Data sources
+
+Each dashboard chooses its source in its own `settings.source` (hybrid, per dashboard):
+
+| `source` | Who fetches | Use when |
+|---|---|---|
+| a name from `direct_sources`, e.g. `"open-meteo"` | the dashboard's `fetch_direct`, over HTTPS | a public API is small, needs no OAuth, and its key may live on the device |
+| `"server"` | the framework's generic server fetcher, then the dashboard's `parse` | the data needs OAuth (calendar, mail), private credentials, merging several services, or heavy processing |
+| omitted | the first entry of `direct_sources`; else `"server"` if `parse` exists; else local | |
+
+Unsupported values are rejected when the configuration loads. Both paths produce the same
+`Model`, so the view, cache, stale badge, and error card do not know which source was used.
+
+### Server contract (version 1)
+
+The server is any HTTP(S) service you run (home PC, NAS, Home Assistant add-on, cloud
+function). It is configured once and shared by all dashboards that use it:
+
+```json
+"server": { "base_url": "https://dash.example.lan:8443/e1001", "token": "...", "timeout_s": 10 }
+```
+
+- **Request:** `GET {base_url}/v1/dashboards/{id}?schema={schema_version}` with
+  `Accept: application/json` and `Authorization: Bearer {token}` when a token is set. A
+  dashboard may override the URL with `settings.path` (relative to `base_url`) and pass
+  extra `settings.query` parameters, so one server can serve, for example, two calendars.
+- **Response 200**, at most 16 KiB:
+
+  ```json
+  { "id": "weather", "schema": 1, "generated_at": "2026-12-27T09:15:00+02:00",
+    "data": { "...": "fields defined by src/dashboards/weather/server.schema.json" } }
+  ```
+
+- **Validation (framework, portable `core/` code, unit-tested):** `id` and `schema` must
+  match the dashboard; otherwise `parse_error` and the cached model is kept. Then `parse`
+  validates `data` field by field; a partially valid payload is rejected, never half-applied.
+- **Freshness:** `generated_at` becomes the model's update time, so a server serving old
+  data shows the stale badge exactly as a failed fetch would.
+- **Errors:** non-200 status maps to `http_error`, connect/read timeout to `timeout`; the
+  device never retries within a wake. `204 No Content` means "no data" and shows the
+  dashboard's empty state.
+- **Transport:** HTTPS is verified with the Arduino-ESP32 certificate bundle; a LAN server
+  with a private CA may set `server.ca_cert` (PEM file in the configuration image).
+  Plain `http://` is accepted only on private addresses and shows a warning on the status
+  page, because the token would travel unencrypted.
+- **Versioning:** changing a dashboard's `Model` or payload bumps `kSchemaVersion`; the
+  server sees the requested version in the query and can serve old and new devices.
+
+`tools/sample-server.py` (Python standard library) serves each dashboard's sample payloads
+under this contract, so the server path can be tested on this PC before a real server
+exists. Server-rendered bitmaps (the server drawing the whole page) are out of scope for
+now; JSON keeps the shared top bar, UI kit, and preview authoritative.
 
 ## Configuration
 
@@ -108,18 +171,24 @@ replaces the stored copy on the next boot (later phase).
     { "from": "09:00", "to": "20:00", "every": 15 }
   ],
   "display": { "full_refresh_every": 10 },
+  "server": { "base_url": "https://dash.example.lan:8443/e1001", "token": "...", "timeout_s": 10 },
   "dashboards": [
     { "id": "clock", "enabled": true },
     { "id": "weather", "enabled": true,
       "schedule": [ { "from": "06:00", "to": "22:00", "every": 30 } ],
-      "settings": { "source": "open-meteo", "lat": 32.08, "lon": 34.78, "units": "metric" } }
+      "settings": { "source": "open-meteo", "lat": 32.08, "lon": 34.78, "units": "metric" } },
+    { "id": "calendar", "enabled": false,
+      "settings": { "source": "server", "query": { "calendar": "family" } } }
   ]
 }
 ```
 
 - Order of `dashboards` is the switching order; `enabled: false` hides one.
-- `settings` is passed only to that dashboard; its `source` selects a public API or
-  `"server"` with a `url` returning JSON in the dashboard's own schema (hybrid data source).
+- `settings` is passed only to that dashboard; `source` selects direct or server (see
+  "Data sources"). `server` is required only if some enabled dashboard uses it.
+  (`calendar` above is an illustrative future server-only dashboard.)
+- Keys starting with `_` are comments and are ignored, so the template can show
+  alternatives such as `_settings_via_server`.
 - Validation happens once at load. Invalid configuration shows a setup screen listing the
   problems and sleeps until a button press; it never boot-loops.
 - Secrets live only in `config/device.json` and the generated image, never in tracked files.
@@ -204,8 +273,8 @@ The `preview` environment compiles `core/`, `ui/`, every dashboard's `view.cpp` 
 | 1 | Folder structure, dashboard contract, registry, top bar, UI kit, preview of all states | Preview PNGs |
 | 2 | Configuration model and parser, scheduler, unit tests | `pio test -e native` |
 | 3 | Wake cycle, buttons, deep sleep, RTC state, partial refresh, battery | Device |
-| 4 | Wi-Fi, time sync, HTTP wrapper, cache, config image in the ZIP | Device |
-| 5 | Clock and weather (Open-Meteo, no API key) dashboards | Preview + device |
+| 4 | Wi-Fi, time sync, HTTP wrapper, cache, config image in the ZIP, generic server fetcher and envelope check | Unit tests + device |
+| 5 | Clock and weather dashboards; weather supports both `open-meteo` (direct, no API key) and `server`; `tools/sample-server.py` | Unit tests, preview, device against both sources |
 | Later | Status page, microSD config import, OTA, buzzer/LED feedback | Device |
 
 New dependency needed from phase 2: ArduinoJson 7 (MIT) for configuration and API parsing;
