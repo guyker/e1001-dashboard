@@ -1,7 +1,9 @@
 # Design
 
-Status: **target design, approved; phase 1 implemented** (structure, dashboard contract,
-registry, UI kit, top bar, preview of every state, and a device demo using sample data).
+Status: **target design, approved; phase 1 and portable phase-2 core implemented** (structure,
+dashboard contract, registry, UI kit, top bar, preview, config parser/model and scheduler).
+The firmware still uses the phase-1 demo: loading configuration from LittleFS and applying it
+in the wake cycle are not implemented.
 "Current code" at the end describes what runs today; the roadmap lists what is next.
 Update each section's status as phases land.
 
@@ -24,7 +26,7 @@ src/
   hal/               device only: panel, buttons, battery, RTC, Wi-Fi, HTTP,
                      storage, time                                           (Arduino)
   core/              portable: dashboard contract, registry lookup, screen composition,
-                     sample states; later config parser, scheduler, app state,
+                     sample states, config parser/model and scheduler; later app state,
                      server envelope check                                   (no Arduino)
   ui/                portable: canvas, geometry, style tokens, icons, widgets (cards,
                      temperatures, battery, page dots), top bar, standard
@@ -113,7 +115,7 @@ Isolation rules enforced by the framework, not by each dashboard:
   stale badge; with no good model it draws a standard error card naming the dashboard and
   the `FetchStatus`. The sleep cycle continues normally.
 - **Removal.** Deleting a folder and its registry line removes it; configuration entries
-  with an unknown `id` are ignored with a warning on the status page.
+  with an unknown `id` are rejected, whether enabled or disabled.
 
 ## Data sources
 
@@ -125,8 +127,11 @@ Each dashboard chooses its source in its own `settings.source` (hybrid, per dash
 | `"server"` | the framework's generic server fetcher, then the dashboard's `parse` | the data needs OAuth (calendar, mail), private credentials, merging several services, or heavy processing |
 | omitted | the first entry of `direct_sources`; else `"server"` if `parse` exists; else local | |
 
-Unsupported values are rejected when the configuration loads. Both paths produce the same
-`Model`, so the view, cache, stale badge, and error card do not know which source was used.
+Unsupported provider values are rejected when the configuration loads after each dashboard
+declares its supported sources. Phase 2 validates `source` as a nonempty string and requires
+top-level server settings for `"server"`, but provider-capability validation awaits that
+dashboard metadata. Both paths produce the same `Model`, so the view, cache, stale badge, and
+error card do not know which source was used.
 
 ### Server contract (version 1)
 
@@ -159,7 +164,9 @@ function). It is configured once and shared by all dashboards that use it:
 - **Transport:** HTTPS is verified with the Arduino-ESP32 certificate bundle; a LAN server
   with a private CA may set `server.ca_cert` (PEM file in the configuration image).
   Plain `http://` is accepted only on private addresses and shows a warning on the status
-  page, because the token would travel unencrypted.
+  page, because the token would travel unencrypted. Phase 2's parser checks only URL
+  syntax; it cannot establish that a hostname resolves privately. Phase 4 must enforce
+  this in the transport after resolving the destination, before sending credentials.
 - **Versioning:** changing a dashboard's `Model` or payload bumps `kSchemaVersion`; the
   server sees the requested version in the query and can serve old and new devices.
 
@@ -190,36 +197,59 @@ replaces the stored copy on the next boot (later phase).
     { "id": "clock", "enabled": true },
     { "id": "weather", "enabled": true,
       "schedule": [ { "from": "06:00", "to": "22:00", "every": 30 } ],
-      "settings": { "source": "open-meteo", "lat": 32.08, "lon": 34.78, "units": "metric" } },
-    { "id": "calendar", "enabled": false,
-      "settings": { "source": "server", "query": { "calendar": "family" } } }
+      "settings": { "source": "open-meteo", "lat": 32.08, "lon": 34.78, "units": "metric" },
+      "_settings_via_server": { "source": "server", "query": { "calendar": "family" } } }
   ]
 }
 ```
 
 - Order of `dashboards` is the switching order; `enabled: false` hides one.
 - `settings` is passed only to that dashboard; `source` selects direct or server (see
-  "Data sources"). `server` is required only if some enabled dashboard uses it.
-  (`calendar` above is an illustrative future server-only dashboard.)
+  "Data sources"). `server` is required only if some enabled dashboard uses it. The
+  underscore-prefixed alternative above is a template comment; a future server-only
+  dashboard must not be listed until compiled into this firmware.
 - Keys starting with `_` are comments and are ignored, so the template can show
-  alternatives such as `_settings_via_server`.
-- Validation happens once at load. Invalid configuration shows a setup screen listing the
-  problems and sleeps until a button press; it never boot-loops.
+  alternatives such as `_settings_via_server`; filtering applies recursively.
+- The portable parser in `core/config.hpp` and `core/config.cpp` accepts at most 8 KiB of
+  JSON, caps ArduinoJson's document allocator at 24 KiB and nesting at 12, and stores the
+  resulting model and compact per-dashboard settings in fixed-size buffers. Invalid syntax,
+  unknown fields/IDs, duplicate IDs, invalid types/ranges/windows, or capacity exhaustion
+  return a path and reason. Parsing is transactional: a failed parse leaves the caller's
+  previous model unchanged. Dashboard entries must have unique compiled IDs and an explicit
+  `enabled` boolean; at least one must be enabled. Enabled indices retain the configured order.
+- A dashboard schedule's presence is distinct from its value: an explicit empty schedule
+  overrides the device default and disables scheduled updates for that dashboard. Settings
+  are preserved as compact JSON for later direct/server implementations. A present source
+  must be a nonempty ASCII token (letters, digits, dot, underscore or hyphen); `"server"`
+  requires the top-level server object when its dashboard is enabled. Per-dashboard provider
+  capability validation remains pending until the dashboard contract declares supported
+  sources; Phase 2 cannot identify an unsupported direct provider yet.
+- Validation is implemented as portable source code only. LittleFS reading, invocation from
+  firmware boot, and the setup screen for a rejected config remain later integration work.
 - Secrets live only in `config/device.json` and the generated image, never in tracked files.
 
 ## Schedule
 
 A schedule is a list of `[from, to)` windows in local time with `every` minutes.
 
-- `every > 0`: update at `from`, `from + every`, ... while inside the window.
+- `every > 0`: update at `from`, `from + every`, ... while inside the window; cadence is
+  anchored to the window's local start.
 - `every = 0`, or a time outside every window: no scheduled updates.
 - `to` earlier than `from` wraps past midnight; `"24:00"` is allowed as an end.
-- Overlapping windows or `every` outside 0..1440 are configuration errors.
+- Empty windows, overlaps (including across midnight), malformed times, or `every` outside
+  0..1440 are configuration errors. Windows are half-open `[from,to)`; `24:00` cannot be a
+  start.
 - **Scope:** the device `schedule` is the default; a dashboard's own `schedule` overrides it.
   Only the dashboard on screen is refreshed on schedule, so the next timer wake comes from
   the current dashboard's effective schedule.
-- `core::next_update(now, schedule) -> optional<time>` is a pure function with unit tests
-  (window edges, midnight wrap, DST changes, empty schedule).
+- `core::next_update(now_epoch_seconds, one_dashboard_schedule, to_local, context)` returns
+  the first scheduled UTC minute strictly after `now`, or no value. The injected calendar
+  converter maps each candidate instant to local time, making the function deterministic and
+  independent of platform timezone globals. Nonexistent wall-clock ticks during a spring
+  jump do not occur; repeated wall-clock ticks during a fall-back transition are evaluated
+  at each real instant. The fixed eight-day search bound covers recurring daily windows
+  without unbounded wake work. This API accepts one effective schedule only; it does not
+  enumerate dashboards or fetch data.
 
 ## Wake cycle
 
@@ -301,7 +331,7 @@ plus the contact sheet `out/dashboard.png`. Sample states use a fixed time (Sund
 | Phase | Scope | Verified by | Status |
 |---|---|---|---|
 | 1 | Folder structure, dashboard contract, registry, top bar, UI kit, preview of all states; clock and weather views with sample data | Preview PNGs, firmware build | Done |
-| 2 | Configuration model and parser, scheduler, unit tests | `pio test -e native` | Next |
+| 2 | Portable configuration model/parser, schedule validation/calculation, native Unity tests | `pio test -e native`, Preview and Firmware builds | Core implemented; LittleFS/wake-cycle use pending |
 | 3 | Wake cycle, buttons, deep sleep, RTC state, partial refresh, battery | Device | |
 | 4 | Wi-Fi, time sync, HTTP wrapper, cache, config image in the ZIP, generic server fetcher and envelope check | Unit tests + device | |
 | 5 | Clock and weather data sources; weather supports both `open-meteo` (direct, no API key) and `server`; clock reads the SHT4x; `tools/sample-server.py` | Unit tests, preview, device against both sources | |

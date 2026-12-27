@@ -26,8 +26,9 @@ same pixels as the device.
 | `config/device.example.json` | Configuration template; real `config/device.json` is git-ignored (secrets) | `DESIGN.md` Configuration |
 
 Dependencies and their pinned versions live in `platformio.ini`. `DESIGN.md` describes the
-approved target structure (`src/app`, `core`, `ui`, `hal`, `dashboards`); phase 1 is
-implemented, check its roadmap for what is next. Includes are rooted at `src/`
+approved target structure (`src/app`, `core`, `ui`, `hal`, `dashboards`); phases 1 and 2
+portable core are implemented, while config loading and schedule use in firmware are
+pending. Includes are rooted at `src/`
 (`#include "ui/canvas.hpp"`). To add or change a dashboard, use
 `.github/skills/e1001-add-dashboard/SKILL.md`.
 
@@ -37,6 +38,7 @@ implemented, check its roadmap for what is next. Includes are rooted at `src/`
 .\tools\build.ps1 Preview    # native build, writes out\preview\*.png and out\dashboard.png
 .\tools\build.ps1 Firmware   # ESP32-S3 build, writes out\e1001-windows.zip
 .\tools\build.ps1 CompileDb  # compile_commands.json for the C++ language server
+pio test -e native          # native Unity tests for core config/schedule
 ```
 
 Traps:
