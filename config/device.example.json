@@ -1,0 +1,18 @@
+{
+  "wifi": { "ssid": "YOUR-SSID", "password": "YOUR-PASSWORD" },
+  "time": { "tz": "IST-2IDT,M3.4.4/26,M10.5.0", "ntp": "pool.ntp.org" },
+  "schedule": [
+    { "from": "00:00", "to": "06:00", "every": 0 },
+    { "from": "09:00", "to": "20:00", "every": 15 }
+  ],
+  "display": { "full_refresh_every": 10 },
+  "dashboards": [
+    { "id": "clock", "enabled": true },
+    {
+      "id": "weather",
+      "enabled": true,
+      "schedule": [ { "from": "06:00", "to": "22:00", "every": 30 } ],
+      "settings": { "source": "open-meteo", "lat": 32.08, "lon": 34.78, "units": "metric" }
+    }
+  ]
+}

@@ -6,3 +6,4 @@
 /out/
 __pycache__/
 compile_commands.json
+config/device.json

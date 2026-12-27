@@ -21,8 +21,12 @@ same pixels as the device.
 | `src/preview.cpp` | Windows entry point: writes the frame as PBM | `DESIGN.md` |
 | `tools/` | Build, preview, packaging, image verification | `.github/skills/e1001-dev-loop/SKILL.md` |
 | `FLASH-WINDOWS.md` | Flashing guide shipped in the firmware bundle | - |
+| `config/device.example.json` | Configuration template; real `config/device.json` is git-ignored (secrets) | `DESIGN.md` Configuration |
 
-Dependencies and their pinned versions live in `platformio.ini`.
+Dependencies and their pinned versions live in `platformio.ini`. `DESIGN.md` describes the
+approved target structure (`src/app`, `core`, `ui`, `hal`, `dashboards`); check its
+roadmap for what is implemented. To add or change a dashboard, use
+`.github/skills/e1001-add-dashboard/SKILL.md`.
 
 ## Build and test
 
