@@ -119,6 +119,31 @@ Isolation rules enforced by the framework, not by each dashboard:
 
 ## Data sources
 
+### Open-Meteo direct retrieval
+
+The weather client exposes three independent methods: `fetch_current` (15
+fields), `fetch_daily` (22 fields, 1–16 days), and `fetch_hourly` (355 fields,
+1–24 hours). The field lists are pinned to the published Forecast API OpenAPI
+specification in `src/dashboards/weather/open_meteo_fields.inc`. Configuration
+comes from the weather dashboard's `settings`: `lat`, `lon`, and `units`
+(`metric`: °C, km/h, mm; `imperial`: °F, mph, inches). The forecast uses the
+location's local time (`timezone=auto`).
+
+Hourly results are requested in groups of up to 24 fields and merged only if all
+timestamps match. The first response fixes the time window for subsequent
+requests. All requests in a call share a 15-second budget, and each body is
+limited to 8 KiB. Callers supply reusable result storage (up to about 35 KiB for
+24 hours); it is valid only on success. Unsupported fields remain missing,
+not zero. Daily sunrise and sunset are local timestamps. The numeric `weather_code`
+is exposed as text by `WeatherReport::description(row)` using the build-time mapping in
+`config/weather_code_descriptions.json`; a daily code summarizes the most
+severe condition that day, not the current condition.
+
+The ESP32 transport verifies TLS with the certificate bundle. It requires an
+existing Wi-Fi connection and a synchronized UTC clock. The firmware demo does
+not call it yet: boot-time config loading, Wi-Fi/time setup, refresh scheduling,
+caching, and wiring this report into the weather view are separate work.
+
 Each dashboard chooses its source in its own `settings.source` (hybrid, per dashboard):
 
 | `source` | Who fetches | Use when |
