@@ -1,0 +1,5 @@
+{
+  "idPrefix": "K-",
+  "idWidth": 3,
+  "areas": ["firmware", "rendering", "dashboards", "scheduling", "power", "tooling"]
+}

@@ -5,6 +5,8 @@ shows offline weather, calendar, and system-status sample data. It renders once
 at boot and hibernates the panel; the ESP32 itself stays awake for this smoke
 test. Wi-Fi, button navigation, and MCU deep sleep are not implemented yet.
 
+AI assistants: start with [AGENTS.md](AGENTS.md); the design is in [DESIGN.md](DESIGN.md).
+
 ## Develop on Windows
 
 Open this folder in VS Code with **PlatformIO IDE** installed. Use PlatformIO

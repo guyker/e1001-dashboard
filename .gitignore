@@ -5,3 +5,4 @@
 .vscode/launch.json
 /out/
 __pycache__/
+compile_commands.json

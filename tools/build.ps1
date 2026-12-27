@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory)]
-    [ValidateSet('Firmware', 'Preview')]
+    [ValidateSet('Firmware', 'Preview', 'CompileDb')]
     [string]$Target
 )
 
@@ -11,6 +11,13 @@ $pio = Get-Command pio -ErrorAction SilentlyContinue
 $pioPath = if ($pio) { $pio.Source } else { Join-Path $HOME '.platformio\penv\Scripts\pio.exe' }
 if (-not (Test-Path -LiteralPath $pioPath -PathType Leaf)) {
     throw 'PlatformIO Core was not found. Install PlatformIO IDE in VS Code and open this folder.'
+}
+
+if ($Target -eq 'CompileDb') {
+    & $pioPath run -d $root -e e1001 -t compiledb
+    if ($LASTEXITCODE -ne 0) { throw "Compile database generation failed (exit $LASTEXITCODE)." }
+    Write-Output (Join-Path $root 'compile_commands.json')
+    return
 }
 
 $environment = if ($Target -eq 'Firmware') { 'e1001' } else { 'preview' }

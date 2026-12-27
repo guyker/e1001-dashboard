@@ -10,9 +10,9 @@ int main(int argc, char* argv[]) {
     }
 
     dashboard::Frame frame;
-    dashboard::render(dashboard::sampleData, frame);
+    dashboard::render(dashboard::kSampleData, frame);
     std::ofstream output(argv[1], std::ios::binary);
-    output << "P4\n" << dashboard::width << ' ' << dashboard::height << '\n';
+    output << "P4\n" << dashboard::kWidth << ' ' << dashboard::kHeight << '\n';
     output.write(reinterpret_cast<const char*>(frame.data()), frame.size());
     output.close();
     if (!output) {
