@@ -12,7 +12,7 @@ part without reading the rest.
 
 | Kind | Style | Example |
 |---|---|---|
-| Types, structs, enums | `PascalCase` | `DashboardData`, `Frame` |
+| Types, structs, enums | `PascalCase` | `DashboardOps`, `Frame` |
 | Functions, methods, locals, parameters, struct fields | `lower_snake_case` | `render`, `next_event` |
 | Class data members | `lower_snake_case_` | `refresh_count_` |
 | Constants and `constexpr` values | `kPascalCase` | `kWidth`, `kEpdBusy` |

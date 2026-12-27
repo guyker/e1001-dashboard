@@ -1,5 +1,5 @@
 ---
-applyTo: "src/firmware.cpp,src/device/**,platformio.ini"
+applyTo: "src/firmware.cpp,src/app/**,src/hal/**,platformio.ini"
 ---
 
 # E1001 firmware rules

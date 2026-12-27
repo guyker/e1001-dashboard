@@ -16,22 +16,25 @@ same pixels as the device.
 
 | Path | What it is | Read first |
 |---|---|---|
-| `include/dashboard.hpp`, `src/dashboard.cpp` | Platform-independent renderer: draws an 800 x 480 1-bit frame | `DESIGN.md` |
-| `src/firmware.cpp` | ESP32-S3 entry point: panel driver, SPI bus, power | `DESIGN.md`, `.github/instructions/firmware.instructions.md` |
-| `src/preview.cpp` | Windows entry point: writes the frame as PBM | `DESIGN.md` |
+| `src/ui/` | Portable UI kit: canvas, geometry, style tokens, icons, widgets, top bar, error/charge states | `.github/instructions/ui.instructions.md` |
+| `src/core/` | Portable framework: dashboard contract (`dashboard.hpp`), registry lookup, screen composition, sample states | `DESIGN.md` Dashboard contract |
+| `src/dashboards/` | One folder per dashboard plus `registry.cpp`, the only list of dashboards | `.github/skills/e1001-add-dashboard/SKILL.md` |
+| `src/firmware.cpp` | ESP32-S3 entry point: panel driver, SPI bus, buttons (phase 1 demo loop) | `DESIGN.md`, `.github/instructions/firmware.instructions.md` |
+| `src/preview.cpp` | Windows entry point: renders every dashboard x state as PBM | `DESIGN.md` Preview |
 | `tools/` | Build, preview, packaging, image verification | `.github/skills/e1001-dev-loop/SKILL.md` |
 | `FLASH-WINDOWS.md` | Flashing guide shipped in the firmware bundle | - |
 | `config/device.example.json` | Configuration template; real `config/device.json` is git-ignored (secrets) | `DESIGN.md` Configuration |
 
 Dependencies and their pinned versions live in `platformio.ini`. `DESIGN.md` describes the
-approved target structure (`src/app`, `core`, `ui`, `hal`, `dashboards`); check its
-roadmap for what is implemented. To add or change a dashboard, use
+approved target structure (`src/app`, `core`, `ui`, `hal`, `dashboards`); phase 1 is
+implemented, check its roadmap for what is next. Includes are rooted at `src/`
+(`#include "ui/canvas.hpp"`). To add or change a dashboard, use
 `.github/skills/e1001-add-dashboard/SKILL.md`.
 
 ## Build and test
 
 ```powershell
-.\tools\build.ps1 Preview    # native build, writes out\dashboard.png
+.\tools\build.ps1 Preview    # native build, writes out\preview\*.png and out\dashboard.png
 .\tools\build.ps1 Firmware   # ESP32-S3 build, writes out\e1001-windows.zip
 .\tools\build.ps1 CompileDb  # compile_commands.json for the C++ language server
 ```

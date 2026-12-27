@@ -1,9 +1,10 @@
 # e1001-dashboard
 
-Custom Arduino C++ firmware for the Seeed reTerminal E1001. The first page
-shows offline weather, calendar, and system-status sample data. It renders once
-at boot and hibernates the panel; the ESP32 itself stays awake for this smoke
-test. Wi-Fi, button navigation, and MCU deep sleep are not implemented yet.
+Custom Arduino C++ firmware for the Seeed reTerminal E1001: several dashboards
+(clock, weather, ...) with a shared top bar, switched with the Left and Right
+buttons. Current state (phase 1 of [DESIGN.md](DESIGN.md)): the dashboards show
+sample data; Left/Right switch pages and Refresh redraws while the device stays
+awake. Configuration, Wi-Fi data, schedules, and deep sleep come in later phases.
 
 AI assistants: start with [AGENTS.md](AGENTS.md); the design is in [DESIGN.md](DESIGN.md).
 
@@ -17,22 +18,24 @@ The first build fetches the pinned dependencies in [platformio.ini](platformio.i
 From the repository in PowerShell:
 
 ```powershell
-.\tools\build.ps1 Preview   # out\dashboard.png (also writes the original PBM)
+.\tools\build.ps1 Preview   # out\preview\<dashboard>-<state>.png + out\dashboard.png overview
 .\tools\build.ps1 Firmware  # out\e1001-windows.zip
 ```
 
 You can also use **PlatformIO: Build** for the `e1001` environment to compile
 without producing the handoff ZIP. The `preview` environment builds a Windows
-executable; the script runs it and converts its exact 1-bit raster to PNG.
+executable; the script runs it and converts its exact 1-bit rasters to PNG.
 Generated files under `.pio` and `out` are ignored by Git.
 
-- [src/dashboard.cpp](src/dashboard.cpp) defines the shared layout and sample
-  values. Both environments render the same 800 x 480, 1-bit frame from it.
-- [src/firmware.cpp](src/firmware.cpp) handles the UC8179 panel. The target uses
-  the XIAO ESP32-S3 board profile with 32 MB flash and OPI PSRAM.
-- [src/preview.cpp](src/preview.cpp) writes the native framebuffer as a PBM.
-  This previews pixels, not hardware behavior. Use the E1001 to verify
-  orientation, refresh timing, ghosting, and power use.
+- [src/ui](src/ui) is the shared UI kit (top bar, cards, icons) and
+  [src/dashboards](src/dashboards) holds one folder per dashboard. Both
+  environments render the same 800 x 480, 1-bit frames from them.
+- [src/firmware.cpp](src/firmware.cpp) handles the UC8179 panel and buttons. The
+  target uses the XIAO ESP32-S3 board profile with 32 MB flash and OPI PSRAM.
+- [src/preview.cpp](src/preview.cpp) renders every dashboard in every state
+  (ok, stale, failed, error, low battery). This previews pixels, not hardware
+  behaviour. Use the E1001 to verify orientation, refresh timing, ghosting, and
+  power use.
 
 ## Flash on the other PC
 

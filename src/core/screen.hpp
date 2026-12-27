@@ -1,0 +1,32 @@
+#pragma once
+
+#include "core/dashboard.hpp"
+#include "ui/canvas.hpp"
+#include "ui/top_bar.hpp"
+#include "ui/view_context.hpp"
+
+// Composes a full screen: shared top bar plus a dashboard's content or a standard state.
+namespace core {
+
+struct ScreenState {
+    int page_index;
+    int page_count;
+    ui::Freshness freshness;
+    FetchStatus last_status;
+    bool has_update_time;
+    ui::LocalTime updated_at;
+    ui::LocalTime now;
+    ui::WifiState wifi;
+    int battery_percent;  // < 0 when unknown
+    bool battery_low;
+};
+
+// Draws the top bar and either the dashboard (when `model` is not null) or the standard
+// error panel. Overwrites the whole frame.
+void render_dashboard(const DashboardOps& dashboard, const void* model, const ScreenState& state,
+                      ui::Frame& frame);
+
+// Whole-screen "please charge" page.
+void render_charge_screen(int battery_percent, ui::Frame& frame);
+
+}  // namespace core

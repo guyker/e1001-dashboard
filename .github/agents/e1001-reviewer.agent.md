@@ -30,5 +30,5 @@ You review changes in this repository. You do not edit files, build, flash, or c
    - **UI (Minor unless unreadable):** grid, font sizes, icon pairing, stale/error states,
      and text clipping per `ui.instructions.md`.
 5. If a change affects pixels, ask the user to run `.\tools\build.ps1 Preview` or review
-   `out\dashboard.png` if it already exists. List any behaviour that only the device can
+   `out\dashboard.png` and `out\preview\<id>-<state>.png` if they already exist. List any behaviour that only the device can
    confirm.

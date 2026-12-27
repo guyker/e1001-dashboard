@@ -1,8 +1,9 @@
 # Design
 
-Status: **target design, approved; not implemented yet.** Today one hard-coded page
-renders once at boot (see "Current code" at the end). Implement in the phases listed under
-"Roadmap"; update each section's status as it lands.
+Status: **target design, approved; phase 1 implemented** (structure, dashboard contract,
+registry, UI kit, top bar, preview of every state, and a device demo using sample data).
+"Current code" at the end describes what runs today; the roadmap lists what is next.
+Update each section's status as phases land.
 
 ## Goals and invariants
 
@@ -11,8 +12,8 @@ renders once at boot (see "Current code" at the end). Implement in the phases li
    including errors and timeouts, ends asleep with the panel hibernated.
 3. Dashboards are isolated: one failing, slow, or removed dashboard never affects the
    others, the top bar, or the sleep cycle.
-4. Adding, removing, enabling, or disabling a dashboard is a local change: a folder plus one
-   registry line in code, or one `enabled` flag in the configuration.
+4. Adding, removing, enabling, or disabling a dashboard is a local change: a folder plus its
+   registry entry in code, or one `enabled` flag in the configuration.
 5. The Windows preview renders the same pixels as the device for every dashboard and state.
 
 ## Structure
@@ -22,28 +23,33 @@ src/
   app/               device only: wake cycle, button handling, sleep          (Arduino)
   hal/               device only: panel, buttons, battery, RTC, Wi-Fi, HTTP,
                      storage, time                                           (Arduino)
-  core/              portable: config model + parser, scheduler, app state,
-                     dashboard interface, registry, server envelope check    (no Arduino)
-  ui/                portable: canvas, layout grid, top bar, cards, icons,
-                     standard states (stale, error, empty)                   (no Arduino)
+  core/              portable: dashboard contract, registry lookup, screen composition,
+                     sample states; later config parser, scheduler, app state,
+                     server envelope check                                   (no Arduino)
+  ui/                portable: canvas, geometry, style tokens, icons, widgets (cards,
+                     temperatures, battery, page dots), top bar, standard
+                     states (error panel, charge screen)                     (no Arduino)
   dashboards/
     registry.cpp     the one list of compiled-in dashboards
-    clock/           model.hpp  view.cpp  sample.cpp                (local data only)
-    weather/         model.hpp  view.cpp  parse.cpp  direct.cpp  sample.cpp
-                     server.schema.json  (payload contract for the server source)
-  firmware.cpp       device entry point -> app::run()
+    clock/           model.hpp  view.cpp  sample.cpp  dashboard.cpp  (local data only)
+    weather/         model.hpp  view.cpp  sample.cpp  dashboard.cpp
+                     later: parse.cpp  direct.cpp  server.schema.json
+  firmware.cpp       device entry point (phase 1: demo loop; phase 3: -> app::run())
   preview.cpp        Windows entry point -> renders every dashboard x state
 test/                Unity tests for core/ and each dashboard's parse.cpp (native)
 config/
   device.example.json   tracked template
   device.json           your real configuration and secrets (git-ignored)
 tools/
+  build.ps1          Firmware / Preview / CompileDb targets
+  preview-png.py     PBM -> PNG and the contact sheet
   sample-server.py   local reference server for the server data source (phase 5)
 ```
 
-Build environments: `e1001` compiles everything except `preview.cpp` and the `sample.cpp`
-files; "Preview" lists what `preview` compiles. `core/`, `ui/`, and each dashboard's
-`parse.cpp` compile in both, so they include no Arduino, ESP-IDF, or network headers
+Build environments: `e1001` compiles everything except `preview.cpp`; `preview` compiles
+everything except `firmware.cpp`, `app/`, and `hal/`. `-I src` is set for both, so includes
+are rooted at `src/` (`#include "ui/canvas.hpp"`). `core/`, `ui/`, and dashboards (except
+`direct.cpp`) compile in both, so they include no Arduino, ESP-IDF, or network headers
 (`hal::Net` is only forward-declared there; ArduinoJson is portable and allowed).
 
 ## Dashboard contract
@@ -52,14 +58,15 @@ Each dashboard is a folder with these parts and a namespace of its own:
 
 | File | Builds for | Responsibility |
 |---|---|---|
-| `model.hpp` | both | `struct Model`: fixed-size, trivially copyable data shown on screen (no pointers, no `String`), plus `kSchemaVersion` |
-| `view.cpp` | both | `draw(const Model&, ui::Canvas&, const ui::ViewContext&)`; pure drawing |
-| `parse.cpp` | both | `parse(JsonObjectConst data, Model& out) -> FetchStatus`: validates and maps the dashboard's own JSON payload; used for the server source and unit-tested on Windows. Omit for local-only dashboards |
-| `direct.cpp` | device | `fetch_direct(const core::Settings&, hal::Net&, Model& out) -> FetchStatus`: calls a public API directly and maps it into the model. Omit if the dashboard is server-only or local |
-| `server.schema.json` | docs | JSON Schema of the `data` object a server must return; required when `parse.cpp` exists |
-| `sample.cpp` | preview | sample `Model` values for the preview |
+| `model.hpp` | both | `struct Model`: fixed-size, trivially copyable data shown on screen (no pointers, no `String`), plus `kSchemaVersion`; declares the dashboard's functions |
+| `view.cpp` | both | `draw(const Model&, const ui::Canvas&, const ui::ViewContext&)`; pure drawing with `ui/` widgets |
+| `sample.cpp` | both | `sample(Model&)`: realistic sample values, used by the preview and the device demo mode |
+| `dashboard.cpp` | both | `extern const core::DashboardOps kDashboard = core::make_ops<Model, draw, sample>(id, title, icon)` |
+| `parse.cpp` | both | (phase 4/5) `parse(JsonObjectConst data, Model& out) -> FetchStatus`: validates and maps the dashboard's own JSON payload; used for the server source and unit-tested on Windows. Omit for local-only dashboards |
+| `direct.cpp` | device | (phase 5) `fetch_direct(const core::Settings&, hal::Net&, Model& out) -> FetchStatus`: calls a public API directly and maps it into the model. Omit if the dashboard is server-only or local |
+| `server.schema.json` | docs | (phase 5) JSON Schema of the `data` object a server must return; required when `parse.cpp` exists |
 
-The registry adapts each folder to one interface:
+The registry adapts each folder to one interface (`src/core/dashboard.hpp`):
 
 ```cpp
 namespace core {
@@ -68,21 +75,28 @@ enum class FetchStatus : uint8_t { ok, no_network, timeout, http_error, parse_er
 struct DashboardInfo {
   const char* id;        // stable key used in config, cache files, and server URLs, e.g. "weather"
   const char* title;     // shown in the top bar
-  uint16_t icon;         // Open Iconic glyph
-  size_t model_size;     // <= kMaxModelBytes (4 KiB)
+  ui::Icon icon;         // 16 px Open Iconic glyph for the top bar
+  size_t model_size;     // <= kMaxModelBytes (4 KiB), checked at compile time by make_ops
   uint16_t schema_version;
-  const char* const* direct_sources;  // names accepted in settings.source, e.g. {"open-meteo", nullptr}
+  // phase 5: const char* const* direct_sources;  names accepted in settings.source
 };
 
 struct DashboardOps {    // function table; no virtual dispatch or heap needed
   DashboardInfo info;
-  FetchStatus (*fetch_direct)(const Settings&, hal::Net&, void* model);  // device only; nullptr if none
-  FetchStatus (*parse)(JsonObjectConst data, void* model);               // nullptr if no server support
-  FetchStatus (*local)(const ViewContext&, void* model);                 // nullptr unless local data (clock)
-  void (*draw)(const void* model, ui::Canvas&, const ui::ViewContext&);
+  void (*draw)(const void* model, const ui::Canvas&, const ui::ViewContext&);
+  void (*sample)(void* model);
+  // phase 4/5, nullptr when unsupported:
+  // FetchStatus (*fetch_direct)(const Settings&, hal::Net&, void* model);  device only
+  // FetchStatus (*parse)(JsonObjectConst data, void* model);
+  // FetchStatus (*local)(const ViewContext&, void* model);                 e.g. clock sensor
 };
 }
 ```
+
+`core::make_ops<Model, draw, sample>()` builds the table from typed functions and checks
+at compile time that `Model` is trivially copyable and fits `kMaxModelBytes`.
+`src/dashboards/registry.cpp` declares each `kDashboard` and lists it in `kAll`; that is
+the only place that names dashboards.
 
 A dashboard with neither `fetch_direct` nor `parse` never wakes Wi-Fi.
 
@@ -249,54 +263,78 @@ stateDiagram-v2
 - **Refresh policy.** Partial (fast) refresh for switches and scheduled updates; full
   refresh on Refresh, power-on, setup/status screens, and after `full_refresh_every`
   partial refreshes, to clear ghosting.
-- **Top bar** (shared, 48 px): dashboard icon and title on the left; page dots (filled =
-  current) in the centre; on the right "updated HH:MM", a stale/error icon when the model
-  is old or the last fetch failed, Wi-Fi state of the last connection, battery icon with
-  percentage. Drawn by `ui::draw_top_bar(const TopBarModel&)`; dashboards cannot change it.
-- **Content area:** below the bar, 16 px outer margin, 8 px grid, cards with rounded
-  corners. Fonts, icon sizes, and states follow `.github/instructions/ui.instructions.md`.
+- **Top bar** (shared, 48 px, white on black; `ui::draw_top_bar(const TopBarModel&)`,
+  composed by `core::render_dashboard`; dashboards cannot change it): dashboard icon and
+  title on the left (shortened with "..." before the dots); page dots (filled = current)
+  in the centre; on the right, from the edge inwards: battery gauge with percentage
+  (inverted white chip when low), Wi-Fi icon (with a cross after a failed connection), and
+  data freshness: "Updated HH:MM" when fresh, an inverted chip "Stale HH:MM" (timer icon)
+  or "Failed HH:MM" (warning icon) otherwise.
+- **Content area:** `ui::style::kContent`, below the bar with a 16 px margin (768 x 400),
+  16 px gaps, 8 px steps, 2 px rounded card outlines. Tokens live in `src/ui/style.hpp`;
+  fonts, icon sizes, and states follow `.github/instructions/ui.instructions.md`.
+- **Standard states** (framework-drawn): with a model, stale/failed data is drawn normally
+  and flagged in the top bar; without one, `ui::draw_error_panel` names the dashboard, the
+  `FetchStatus` text, and what to do next. `ui::draw_charge_screen` is the full-screen
+  critical-battery page.
 - **Battery.** Read once per wake (ADC GPIO1, enable GPIO21, divider x2). Below 15 %:
   warning icon and scheduled intervals doubled; below 5 %: "Please charge" screen and
   sleep until a button press.
 
 ## Preview
 
-The `preview` environment compiles `core/`, `ui/`, every dashboard's `view.cpp` and
-`sample.cpp`, and `preview.cpp`. It writes one PNG per dashboard and state
-(`ok`, `stale`, `error`, `low_battery`) to `out/preview/` plus a contact sheet
-`out/dashboard.png`. Unit tests for `core/` run with `pio test -e native`.
+The `preview` environment compiles everything except the device-only code and runs
+`preview.cpp`, which renders through the same `core::render_dashboard` as the device.
+`.\tools\build.ps1 Preview` writes to `out/preview/`:
+
+- `<id>-<state>.png` for every registered dashboard and each `core::SampleState`:
+  `ok`, `stale`, `failed` (cached data, last fetch failed), `error` (no data), `low_battery`;
+- `system-charge.png` (critical battery) and `system-icons.png` (every named icon in
+  `ui::icon::kCatalog` with its set and code);
+
+plus the contact sheet `out/dashboard.png`. Sample states use a fixed time (Sunday
+27 December 2026, 09:41) so images are reproducible. Unit tests for `core/` run with
+`pio test -e native` (from phase 2).
 
 ## Roadmap
 
-| Phase | Scope | Verified by |
-|---|---|---|
-| 1 | Folder structure, dashboard contract, registry, top bar, UI kit, preview of all states | Preview PNGs |
-| 2 | Configuration model and parser, scheduler, unit tests | `pio test -e native` |
-| 3 | Wake cycle, buttons, deep sleep, RTC state, partial refresh, battery | Device |
-| 4 | Wi-Fi, time sync, HTTP wrapper, cache, config image in the ZIP, generic server fetcher and envelope check | Unit tests + device |
-| 5 | Clock and weather dashboards; weather supports both `open-meteo` (direct, no API key) and `server`; `tools/sample-server.py` | Unit tests, preview, device against both sources |
-| Later | Status page, microSD config import, OTA, buzzer/LED feedback | Device |
+| Phase | Scope | Verified by | Status |
+|---|---|---|---|
+| 1 | Folder structure, dashboard contract, registry, top bar, UI kit, preview of all states; clock and weather views with sample data | Preview PNGs, firmware build | Done |
+| 2 | Configuration model and parser, scheduler, unit tests | `pio test -e native` | Next |
+| 3 | Wake cycle, buttons, deep sleep, RTC state, partial refresh, battery | Device | |
+| 4 | Wi-Fi, time sync, HTTP wrapper, cache, config image in the ZIP, generic server fetcher and envelope check | Unit tests + device | |
+| 5 | Clock and weather data sources; weather supports both `open-meteo` (direct, no API key) and `server`; clock reads the SHT4x; `tools/sample-server.py` | Unit tests, preview, device against both sources | |
+| Later | Status page, microSD config import, OTA, buzzer/LED feedback | Device | |
 
-New dependency needed from phase 2: ArduinoJson 7 (MIT) for configuration and API parsing;
-pin it in `platformio.ini`. LittleFS and the HTTPS certificate bundle come with
-Arduino-ESP32.
+ArduinoJson 7 (MIT) is approved for phase 2 (configuration and API parsing); pin it in
+`platformio.ini`. LittleFS and the HTTPS certificate bundle come with Arduino-ESP32.
 
 ## Current code
 
 ```text
-dashboard::render(data, frame)      platform-independent, U8g2 drawing into an 800 x 480 1-bit frame
-        |                                   |
-src/firmware.cpp (ESP32-S3)          src/preview.cpp (Windows)
-  writes frame to UC8179 panel         writes frame as PBM -> PNG
+dashboards/<id>  --make_ops-->  core::DashboardOps  <--  dashboards/registry.cpp (kAll)
+                                        |
+core::render_dashboard(ops, model, ScreenState, frame)
+  ui::Surface -> ui::draw_top_bar + ops.draw(content canvas) or ui::draw_error_panel
+                                        |
+src/firmware.cpp (ESP32-S3)                    src/preview.cpp (Windows)
+  demo: sample data, Left/Right/Refresh          every dashboard x SampleState
+  writes frame to UC8179, full refresh           writes PBM -> tools/preview-png.py
 ```
 
-- **One renderer, two hosts.** `src/dashboard.cpp` uses only the C core of U8g2 and the
-  standard library, so it compiles for the ESP32-S3 (`e1001`) and Windows (`preview`).
-- **Frame contract.** `dashboard::Frame` is row-major, 100 bytes per row, MSB first, and
+- **One renderer, two hosts.** `ui/`, `core/`, and dashboard views use only the C core of
+  U8g2 and the standard library, so they compile for the ESP32-S3 (`e1001`) and Windows
+  (`preview`) and produce identical frames.
+- **Frame contract.** `ui::Frame` is row-major, 100 bytes per row, MSB first, and
   `1 = black` (PBM convention). The UC8179 expects `0 = black`, so the firmware sends it
   inverted. Both hosts read this one buffer; never draw separately per host.
-- **Firmware cycle.** Deselect the microSD card (it shares the SPI bus), initialise the
-  panel on HSPI, render, full refresh, hibernate the panel. The ESP32 stays awake.
+- **Firmware demo (phase 1).** Deselect the microSD card (it shares the SPI bus), set the
+  three buttons as inputs with pull-ups, initialise the panel on HSPI, and show the first
+  registered dashboard with its sample data and the `ok` sample state. Polling while
+  awake: Left/Right (GPIO5/GPIO4) switch dashboards, Refresh (GPIO3) redraws; each draw is
+  a full refresh followed by `hibernate()` (GxEPD2 resets the panel on the next write).
+  No sleep, Wi-Fi, clock, or sensors yet.
 - **Build outputs.** A merged image (bootloader 0x0, partition table 0x8000, OTA data
   0xE000, app 0x10000) using the 32 MB `default_32MB.csv` layout, checked by
   `tools/verify-image.py` before packaging.

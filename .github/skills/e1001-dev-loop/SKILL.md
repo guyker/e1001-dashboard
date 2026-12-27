@@ -17,7 +17,7 @@ port here.
 
 | Goal | Command | Output |
 |---|---|---|
-| Render the dashboards on Windows | `.\tools\build.ps1 Preview` | `out\dashboard.png` (+ `.pbm`) |
+| Render the dashboards on Windows | `.\tools\build.ps1 Preview` | `out\preview\<id>-<state>.png`, `system-*.png`, overview `out\dashboard.png` |
 | Build and package the device firmware | `.\tools\build.ps1 Firmware` | `out\e1001-windows.zip` |
 | Refresh C++ code intelligence | `.\tools\build.ps1 CompileDb` | `compile_commands.json` (ignored by Git) |
 | Compile only, from VS Code | PlatformIO: Build, environment `e1001` or `preview` | `.pio\build\<env>\` |
@@ -28,9 +28,10 @@ have corrupted the SCons database.
 
 ## After a change
 
-1. Changed the renderer or a dashboard: run `Preview`, then open `out\dashboard.png` with
-   the image viewer tool and check text fit, alignment, icon placement, and states
-   against `.github/instructions/ui.instructions.md`.
+1. Changed the UI kit or a dashboard: run `Preview`, then open the affected
+   `out\preview\<id>-<state>.png` files at full size with the image viewer tool (the
+   `out\dashboard.png` overview is half size) and check text fit, alignment, icon
+   placement, and every state against `.github/instructions/ui.instructions.md`.
 2. Changed firmware, `platformio.ini`, or anything shared: run `Firmware`. It must end
    with `SUCCESS` and the ZIP; `tools/verify-image.py` refuses an image whose bootloader,
    partition table, or app is not where the E1001 expects it.

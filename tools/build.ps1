@@ -29,13 +29,14 @@ $out = Join-Path $root 'out'
 New-Item -ItemType Directory -Path $out -Force | Out-Null
 
 if ($Target -eq 'Preview') {
-    $pbm = Join-Path $out 'dashboard.pbm'
-    $png = Join-Path $out 'dashboard.png'
-    & (Join-Path $buildDir 'program.exe') $pbm
+    $previewDir = Join-Path $out 'preview'
+    if (Test-Path -LiteralPath $previewDir) { Remove-Item -LiteralPath $previewDir -Recurse -Force }
+    New-Item -ItemType Directory -Path $previewDir -Force | Out-Null
+    & (Join-Path $buildDir 'program.exe') $previewDir
     if ($LASTEXITCODE -ne 0) { throw "Preview renderer failed (exit $LASTEXITCODE)." }
-    py -3 -c 'from PIL import Image; import sys; Image.open(sys.argv[1]).save(sys.argv[2])' $pbm $png
-    if ($LASTEXITCODE -ne 0) { throw 'PNG conversion failed. Install Pillow or open the PBM directly.' }
-    Write-Output $png
+    $sheet = Join-Path $out 'dashboard.png'
+    py -3 (Join-Path $PSScriptRoot 'preview-png.py') $previewDir $sheet
+    if ($LASTEXITCODE -ne 0) { throw 'PNG conversion failed. Install Pillow (py -3 -m pip install pillow).' }
     return
 }
 
