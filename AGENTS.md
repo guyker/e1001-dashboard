@@ -21,14 +21,14 @@ same pixels as the device.
 | `src/dashboards/` | One folder per dashboard plus `registry.cpp`, the only list of dashboards | `.github/skills/e1001-add-dashboard/SKILL.md` |
 | `src/firmware.cpp` | ESP32-S3 entry point: panel, buttons, config load, Wi-Fi/NTP and fetch loop (stage 1, polling) | `DESIGN.md`, `.github/instructions/firmware.instructions.md` |
 | `src/preview.cpp` | Windows entry point: renders every dashboard x state as PBM | `DESIGN.md` Preview |
-| `tools/` | Build, preview, packaging, image verification | `.github/skills/e1001-dev-loop/SKILL.md` |
+| `tools/` | Build, preview, packaging, image verification, weather code generation | `.github/skills/e1001-dev-loop/SKILL.md` |
 | `FLASH-WINDOWS.md` | Flashing guide shipped in the firmware bundle | - |
 | `config/device.example.json` | Configuration template; real `config/device.json` is git-ignored (secrets) | `DESIGN.md` Configuration |
 
 Dependencies and their pinned versions live in `platformio.ini`. `DESIGN.md` describes the
 approved target structure (`src/app`, `core`, `ui`, `hal`, `dashboards`); phases 1 and 2
-portable core are implemented, while config loading and schedule use in firmware are
-pending. Includes are rooted at `src/`
+portable core, firmware config loading, scheduling, Wi-Fi/NTP, live weather, and the
+SHT4x sensor are implemented; deep sleep, caching, and the server source are pending. Includes are rooted at `src/`
 (`#include "ui/canvas.hpp"`). To add or change a dashboard, use
 `.github/skills/e1001-add-dashboard/SKILL.md`.
 
@@ -38,12 +38,12 @@ pending. Includes are rooted at `src/`
 .\tools\build.ps1 Preview    # native build, writes out\preview\*.png and out\dashboard.png
 .\tools\build.ps1 Firmware   # ESP32-S3 build, writes out\e1001-windows.zip
 .\tools\build.ps1 CompileDb  # compile_commands.json for the C++ language server
-pio test -e native          # native Unity tests for core config/schedule
+pio test -e native          # native Unity tests (or .\tools\build.ps1 Test)
 ```
 
 Traps:
-- No device is connected to this PC. Never upload, flash, or open a serial port here;
-  flashing happens on another Windows PC from the ZIP.
+- Never upload, flash, or open a serial port from the development workflow. Device
+  operators flash the packaged ZIP separately using `FLASH-WINDOWS.md`.
 - The preview proves pixels only. Refresh timing, ghosting, buttons, sleep, battery, and
   Wi-Fi need the real E1001; say so when a change depends on them.
 - `pio` may not be on `PATH`; the build script falls back to `~\.platformio\penv\Scripts\pio.exe`.
@@ -73,5 +73,9 @@ they disagree, say so and fix the stale one.
 ## After changing code
 
 - Build the affected targets; for any visual change, rebuild the preview and look at the PNG.
+- Keep basic native Unity coverage for `src/core/` and each dashboard's `parse.cpp`
+  when it exists. Beyond that baseline, add automated tests only for major features
+  or changes to major behavior. Routine changes do not need new tests; run relevant
+  existing checks.
 - Update `DESIGN.md` for meaningful behaviour, contract, or flow changes.
 - Record only important, durable, non-obvious lessons (see the knowledge protocol).

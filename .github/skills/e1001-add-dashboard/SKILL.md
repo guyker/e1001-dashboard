@@ -10,8 +10,8 @@ description: >-
 
 The contract is in `DESIGN.md` ("Dashboard contract") and `src/core/dashboard.hpp`. Check
 the roadmap status there: configuration decides which dashboards are shown; the direct
-data source (`fetch_direct`) is implemented, while `parse` (server) and `local` sensors
-arrive in later phases. Do not invent another structure for a phase that is not
+data source (`fetch_direct`) and the on-board SHT4x hook (`update_sht4x`) are implemented,
+while `parse` (server) arrives in a later phase. Do not invent another structure for a phase that is not
 implemented yet; propose the phase.
 
 ## Enable, disable, reorder
@@ -19,18 +19,18 @@ implemented yet; propose the phase.
 Configuration only; no code. Edit `config/device.json` (git-ignored; never print or commit
 its secrets) and mirror structural changes in `config/device.example.json`. The order of
 `dashboards` is the Left/Right order. Rebuild with `.\tools\build.ps1 Firmware` so the
-config image is regenerated.
+config image is regenerated. Config IDs must match dashboards compiled into `kAll` in
+`src/dashboards/registry.cpp`; the parser rejects unknown IDs.
 
 ## Add a dashboard
 
 1. Pick a stable lower-case `id` (it names the folder, the config key, and the cache file).
-2. Create `src/dashboards/<id>/` modelled on the closest existing dashboard
-   (`clock` is local-only; `weather` supports both a direct API and the server):
+2. Create `src/dashboards/<id>/` modelled on the `clock` or `weather` sample renderer:
    - `model.hpp`: `struct Model` with fixed-size fields only (char arrays, integers,
      fixed arrays), at most 4 KiB, and `static constexpr std::uint16_t kSchemaVersion`.
-     Bump the version whenever the layout changes, so old caches are discarded and the
-     server sees the new version. Declare the dashboard's functions (`draw`, `sample`)
-     here, in namespace `dashboards::<id>`.
+     Bump the version when the model layout changes; the planned cache and server
+     contract use it to detect incompatible data. Declare `draw` and `sample` here in
+     namespace `dashboards::<id>`.
    - `view.cpp`: draw only inside the canvas you are given, using `ui/` components (cards,
      icons, value styles) and the rules in `.github/instructions/ui.instructions.md`. No
      Arduino headers, no I/O, no clock reads (use the `ViewContext` time).
@@ -56,22 +56,40 @@ config image is regenerated.
      core::make_ops<Model, draw, sample>("<id>", "<Title>", <16 px icon>);`
 3. In `src/dashboards/registry.cpp`, declare `dashboards::<id>::kDashboard` and add it
    to `kAll`.
-4. Add an entry to `config/device.example.json` (and your `config/device.json`), with
-   its `settings` (including `source`) and an optional `schedule` override.
-5. API keys or tokens go in `settings` (direct) or `server.token` in `config/device.json`
-   only.
+4. Add an entry with the `id` and `enabled` to `config/device.example.json`, plus any
+   relevant non-secret settings or schedule override. Mirror structural changes in the
+   ignored config only if the task includes updating local configuration.
+
+## Data sources
+
+- For direct retrieval, follow the weather dashboard: `open_meteo.hpp` and `direct.cpp`
+  do portable parsing and bounded requests, with ESP32 HTTPS (`src/hal/https.hpp`) behind
+  an injected `core::HttpTransport`. The firmware calls `fetch_direct` on schedule.
+- For on-board sensor data, follow the clock dashboard (`sensor.cpp`, `src/hal/sht4x.hpp`).
+- For a new live source, follow the implemented parts of the contract and discuss missing
+  roadmap work before wiring it into the framework. Direct suits small public APIs without
+  OAuth; server suits private credentials, OAuth, or merged/heavy data; local needs no
+  network. Keep the view independent of every source.
+- The server `parse` hook, server schemas, and `tools/sample-server.py` are planned, not
+  present. When implementing them, validate payloads before publishing results and report
+  failures without exposing secrets. Real API keys or tokens belong only in the ignored
+  configuration.
 
 ## Remove a dashboard
 
-Delete its folder, its declaration and `kAll` entry in the registry, and its entries in both config files. Search for the
-id string in `test/`, `docs/`, and `tools/` too.
+Delete its folder, its declaration and `kAll` entry in the registry, and its entry in the
+tracked config example. Flag any matching local config entry for removal; the parser rejects
+unknown IDs. Search for references in `test/`, `docs/`, and `tools/`.
 
 ## Verify
 
 1. `.\tools\build.ps1 Preview`, then look at `out\preview\<id>-*.png` for every state
    (`ok`, `stale`, `failed`, `error`, `low_battery`): no clipped text, aligned grid, icons paired
    with labels, readable at arm's length.
-2. `.\tools\build.ps1 Firmware` must succeed.
-3. Run the `e1001-reviewer` agent on the change.
-4. Tell the user what to check on the device: real data, fetch time, and how the page looks
-   after partial refreshes.
+2. `.\tools\build.ps1 Firmware` must succeed. For data or config changes, run the
+   relevant existing native tests using `e1001-dev-loop`. When a dashboard adds a
+   `parse.cpp`, cover valid and invalid payloads with basic native Unity tests.
+   Beyond that baseline, add tests only for major behavior per `AGENTS.md`.
+   Layout changes and dashboards without a parser do not need their own test suite.
+3. Use the `e1001-reviewer` checks and report hardware-only checks that apply to the
+   change (for example, display orientation and refresh quality for visual changes).

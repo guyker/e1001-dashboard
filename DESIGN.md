@@ -45,7 +45,9 @@ config/
   device.json           your real configuration and secrets (git-ignored)
 tools/
   build.ps1          Firmware / Preview / CompileDb targets
+  embed-weather.py   PlatformIO pre-build step: weather JSON to a C++ include
   preview-png.py     PBM -> PNG and the contact sheet
+  verify-image.py    validates the merged firmware image before packaging
   sample-server.py   local reference server for the server data source (phase 5)
 ```
 
@@ -220,15 +222,14 @@ function). It is configured once and shared by all dashboards that use it:
 - **Versioning:** changing a dashboard's `Model` or payload bumps `kSchemaVersion`; the
   server sees the requested version in the query and can serve old and new devices.
 
-`tools/sample-server.py` (Python standard library) serves each dashboard's sample payloads
-under this contract, so the server path can be tested on this PC before a real server
-exists. Server-rendered bitmaps (the server drawing the whole page) are out of scope for
-now; JSON keeps the shared top bar, UI kit, and preview authoritative.
+The planned `tools/sample-server.py` (Python standard library) will serve dashboard sample
+payloads under this contract, so the server path can be tested locally. Server-rendered
+bitmaps are out of scope; JSON keeps the shared top bar, UI kit, and preview authoritative.
 
 ## Configuration
 
 One JSON document, `config/device.json` (git-ignored; template `config/device.example.json`).
-The firmware build packs it into a LittleFS image for the `spiffs` partition
+The planned firmware build will pack it into a LittleFS image for the `spiffs` partition
 (`0x1910000`, 6.75 MiB) shipped as a separate file in the flashing ZIP, so it can be
 re-flashed without rebuilding the app. A `config.json` on the microSD card, if present,
 replaces the stored copy on the next boot (later phase).
@@ -376,8 +377,9 @@ The `preview` environment compiles everything except the device-only code and ru
   `system-icons.png` (every named icon in `ui::icon::kCatalog` with its set and code);
 
 plus the contact sheet `out/dashboard.png`. Sample states use a fixed time (Sunday
-27 December 2026, 09:41) so images are reproducible. Unit tests for `core/` run with
-`pio test -e native` (from phase 2).
+27 December 2026, 09:41) so images are reproducible. The native Unity target
+(`pio test -e native`) covers config, scheduling, Open-Meteo, weather mapping, page status,
+and the SHT4x decoder independently of the preview.
 
 `.\tools\build.ps1 Run <id> [-State <state>]` renders only the selected dashboard
 and sample state (`ok` by default), preserving the full contact sheet.

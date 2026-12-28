@@ -58,7 +58,7 @@ Generated files under `.pio` and `out` are ignored by Git.
   behaviour. Use the E1001 to verify orientation, refresh timing, ghosting, and
   power use.
 
-## Flash on the other PC
+## Flash the packaged firmware
 
 Transfer `out\e1001-windows.zip` and follow the bundled
 [FLASH-WINDOWS.md](FLASH-WINDOWS.md). The ZIP contains the merged image, its

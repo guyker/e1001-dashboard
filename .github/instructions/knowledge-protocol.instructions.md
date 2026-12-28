@@ -42,7 +42,7 @@ Not for: routine progress, what the diff already shows, anything already in an i
 1. `kb.ps1 new -Kind <kind> -Title "<one line>" -Area <area> -Cite "<path>#<Type.Member>"`; fill in **Fact** (evidence
    first) and **Why it matters**; a decision also lists what was rejected. Use the `areas` in `kb.config.json`.
 2. Cite code by path and symbol, never by line number. Nothing to cite: `uncited: "<reason>"`. Write for a reader with
-   no memory of this conversation. Never record secrets, credentials or patient data.
+   no memory of this conversation. Never record secrets, credentials or sensitive personal data.
 3. One coherent lesson per entry. Never edit an old entry's meaning: supersede it (`kb.ps1 status -Id <old>
    -Status superseded -By <new>`) or mark it fixed (`-Status fixed`; `-By` only for a separate important lesson).
 4. Run `kb.ps1 check -Id <id>`, then tell the user the id and title.
