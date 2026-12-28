@@ -3,8 +3,8 @@ name: e1001-dev-loop
 description: >-
   Build, preview, verify, and package the reTerminal E1001 dashboard firmware in this
   repository. Use for "build", "preview", "render the dashboard", "check the layout",
-  "package/flash bundle", "regenerate compile commands", PlatformIO errors, or
-  deciding what still needs testing on the real device.
+  "package/flash bundle", "regenerate compile commands", native Unity tests,
+  PlatformIO errors, or deciding what still needs testing on the real device.
 ---
 
 # E1001 development loop
@@ -13,45 +13,86 @@ Run everything from the repository root in PowerShell. Never upload, flash, or o
 serial port from the development workflow. Device operators use the packaged ZIP and
 `FLASH-WINDOWS.md` separately.
 
+## Toolchain
+
+- **PowerShell / VS Code:** PowerShell runs `tools/build.ps1`. VS Code with PlatformIO IDE
+  (`.vscode/extensions.json`) is the documented editor setup, but isn't required to run
+  PlatformIO Core 6 (which uses SCons). The wrapper uses `pio` on `PATH` or falls back to
+  `~\.platformio\penv\Scripts\pio.exe`. For direct `pio` commands, use the same executable
+  and set `$env:PYTHONIOENCODING = 'utf-8'`.
+- **Compilers:** `e1001` uses the Arduino-ESP32 Xtensa toolchain (XIAO ESP32-S3
+  profile with 32 MB flash and OPI PSRAM). PlatformIO fetches it on the first build.
+  `preview` and `native` use a host GCC/G++ toolchain such as MinGW-w64 on `PATH`.
+  `platformio.ini` pins the target platforms and libraries: U8g2 and ArduinoJson are
+  shared; Seeed GxEPD2 and Adafruit GFX/BusIO are firmware-only.
+- **Python:** PlatformIO runs `tools/embed-weather.py` as a pre-build step in all
+  three environments. Edit `config/weather_code_descriptions.json`, not the generated
+  `weather_descriptions.inc` under `.pio`. The wrapper uses `py -3` to run
+  `tools/preview-png.py` (Pillow required) or `tools/verify-image.py` (standard library).
+- **Packaging:** PowerShell creates the SHA-256 file and ZIP after image verification.
+  The operator uses Espressif's `esptool` separately; see `FLASH-WINDOWS.md`.
+- **Git / generated files:** inspect source changes with Git. Do not commit `.pio`,
+  `out`, `compile_commands.json`, or `config/device.json`.
+- **Review / project knowledge:** use the `e1001-reviewer` checks and the
+  `kb.ps1` workflow in `.github/instructions/knowledge-protocol.instructions.md`.
+  These are not build dependencies.
+
 ## Commands
 
 | Goal | Command | Output |
 |---|---|---|
 | Render the dashboards on Windows | `.\tools\build.ps1 Preview` | `out\preview\<id>-<state>.png`, `system-*.png`, overview `out\dashboard.png` |
 | Build and package the device firmware | `.\tools\build.ps1 Firmware` | `out\e1001-windows.zip` |
-| Run native core unit tests | `pio test -e native` | Unity tests for config and scheduling |
-| Refresh C++ code intelligence | `.\tools\build.ps1 CompileDb` | `compile_commands.json` (ignored by Git) |
+| Run existing native unit tests | `pio test -e native` (or `pio test -e native -f test_open_meteo` for one suite) | Unity results for config, scheduling, and Open-Meteo; no board or live network required |
+| Refresh C++ code intelligence | `.\tools\build.ps1 CompileDb` | `compile_commands.json` for the `e1001` target (ignored by Git) |
 | Compile only, from VS Code | PlatformIO: Build, environment `e1001` or `preview` | `.pio\build\<env>\` |
 
-The first firmware build downloads the Xtensa toolchain and takes several minutes. Run
-the targets one after the other, not in parallel: they share `.pio`, and parallel runs
-have corrupted the SCons database.
+Run builds, tests, and `CompileDb` one at a time in a checkout: they share `.pio`,
+and parallel builds have corrupted the SCons database.
 
 ## After a change
 
-1. Changed the UI kit or a dashboard: run `Preview`, then open the affected
+1. Changed the UI kit or dashboard pixels: run `Preview`, then open the affected
    `out\preview\<id>-<state>.png` files at full size with the image viewer tool (the
    `out\dashboard.png` overview is half size) and check text fit, alignment, icon
    placement, and every state against `.github/instructions/ui.instructions.md`.
 2. Changed firmware, `platformio.ini`, or anything shared: run `Firmware`. It must end
    with `SUCCESS` and the ZIP; `tools/verify-image.py` refuses an image whose bootloader,
-   partition table, or app is not where the E1001 expects it.
-3. Report what the preview cannot show: refresh timing, ghosting, button wake, deep sleep
-   current, battery, Wi-Fi, and RTC behaviour need the device. List the exact checks the
-   user should do on the E1001 after flashing.
+   partition table, or app is not where the E1001 expects it. The current ZIP contains
+   the merged firmware, checksum, and flashing guide, not a LittleFS config image.
+3. Run relevant existing Unity suites for portable behavior changes. Keep the basic
+   native coverage described in `AGENTS.md`; add tests beyond it only for major
+   functionality. Prefer builds and preview inspection for routine edits. Regenerate
+   `CompileDb` when build flags or source membership change and editor diagnostics
+   need refreshing.
+4. List hardware checks that apply to the changed behavior. The preview does not validate
+   refresh timing, ghosting, button wake, deep-sleep current, battery, Wi-Fi, or RTC.
+   Do not claim checks for functionality the current demo does not implement.
 
 ## Troubleshooting
 
 | Symptom | Cause and fix |
 |---|---|
 | `UnicodeEncodeError: 'charmap' codec` from `pio` | Set `$env:PYTHONIOENCODING='utf-8'` (the build script does). |
-| `fatal error: clib/u8g2.h` in `preview` | The `preview` environment needs `lib_compat_mode = off`; U8g2 declares Arduino-only architectures. |
+| `fatal error: clib/u8g2.h` in `preview` or `native` | Keep `lib_compat_mode = off` for the host targets; U8g2 declares Arduino-only architectures. |
 | `opening dependency file ... .d: No such file` or `.sconsign` errors | Two builds ran at once. Run them one at a time; delete `.pio\build\<env>` if it persists. |
 | Native build cannot find `g++` | Install MinGW-w64 and put its `bin` on `PATH`. |
-| LSP reports no `compile_commands.json` | Run `CompileDb`; the language server only finds it when the session starts in this repository. |
+| PlatformIO warns about multiple Core versions | Check which `pio` the wrapper resolves before troubleshooting the build. |
+| C++ language server can't resolve device includes | Run `CompileDb`; open the repository root or point the editor at the generated database. |
 
 ## Dependencies
 
-Versions are pinned in `platformio.ini`. To change one, edit it there, rebuild both
-environments, compare the preview PNG before and after, and mention the change in the
-commit message.
+To change a pin in `platformio.ini`, rebuild the firmware and preview, run any affected
+native suites, and compare the preview PNGs if the change could affect pixels.
+
+## Optional later tooling
+
+- **CI:** GitHub Actions could run the existing build entry points and selected native
+  suites on a Windows runner. No CI workflow is currently configured; keep flashing
+  outside CI and run PlatformIO commands sequentially within a checkout.
+- **Static analysis and editor support:** PlatformIO Check or clang-tidy could help with
+  a focused C++ audit; clangd can use the device compile database. None is required by
+  the current build.
+- **Integration:** defer LittleFS image tooling and a local sample server to the config
+  and server roadmap in `DESIGN.md`. For wake/sleep and battery work, plan physical
+  measurements on the E1001 rather than using a preview or simulator as proof.

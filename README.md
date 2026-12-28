@@ -4,9 +4,9 @@ Custom Arduino C++ firmware for the Seeed reTerminal E1001: several dashboards
 (clock, weather, ...) with a shared top bar, switched with the Left and Right
 buttons. Current state (phases 1 and 2 of [DESIGN.md](DESIGN.md)): the dashboards show
 sample data; Left/Right switch pages and Refresh redraws while the device stays
-awake. The portable config parser and schedule calculator are implemented and tested,
-but firmware does not yet load configuration or use schedules. Wi-Fi and deep sleep
-come in later phases.
+awake. The portable config parser, schedule calculator, and standalone Open-Meteo client
+are implemented, but the demo does not load configuration, schedule refreshes, or fetch
+live data. Wi-Fi setup and deep sleep come in later phases.
 
 AI assistants: start with [AGENTS.md](AGENTS.md); the design is in [DESIGN.md](DESIGN.md).
 
@@ -22,7 +22,7 @@ From the repository in PowerShell:
 ```powershell
 .\tools\build.ps1 Preview   # out\preview\<dashboard>-<state>.png + out\dashboard.png overview
 .\tools\build.ps1 Firmware  # out\e1001-windows.zip
-pio test -e native          # native config/schedule unit tests
+pio test -e native          # native Unity tests for config, scheduling, and Open-Meteo
 ```
 
 You can also use **PlatformIO: Build** for the `e1001` environment to compile
@@ -40,7 +40,7 @@ Generated files under `.pio` and `out` are ignored by Git.
   behaviour. Use the E1001 to verify orientation, refresh timing, ghosting, and
   power use.
 
-## Flash on the other PC
+## Flash the packaged firmware
 
 Transfer `out\e1001-windows.zip` and follow the bundled
 [FLASH-WINDOWS.md](FLASH-WINDOWS.md). The ZIP contains the merged image, its

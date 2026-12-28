@@ -21,7 +21,7 @@ same pixels as the device.
 | `src/dashboards/` | One folder per dashboard plus `registry.cpp`, the only list of dashboards | `.github/skills/e1001-add-dashboard/SKILL.md` |
 | `src/firmware.cpp` | ESP32-S3 entry point: panel driver, SPI bus, buttons (phase 1 demo loop) | `DESIGN.md`, `.github/instructions/firmware.instructions.md` |
 | `src/preview.cpp` | Windows entry point: renders every dashboard x state as PBM | `DESIGN.md` Preview |
-| `tools/` | Build, preview, packaging, image verification | `.github/skills/e1001-dev-loop/SKILL.md` |
+| `tools/` | Build, preview, packaging, image verification, weather code generation | `.github/skills/e1001-dev-loop/SKILL.md` |
 | `FLASH-WINDOWS.md` | Flashing guide shipped in the firmware bundle | - |
 | `config/device.example.json` | Configuration template; real `config/device.json` is git-ignored (secrets) | `DESIGN.md` Configuration |
 
@@ -38,7 +38,7 @@ pending. Includes are rooted at `src/`
 .\tools\build.ps1 Preview    # native build, writes out\preview\*.png and out\dashboard.png
 .\tools\build.ps1 Firmware   # ESP32-S3 build, writes out\e1001-windows.zip
 .\tools\build.ps1 CompileDb  # compile_commands.json for the C++ language server
-pio test -e native          # native Unity tests for core config/schedule
+pio test -e native          # native Unity tests for config, scheduling, and Open-Meteo
 ```
 
 Traps:
@@ -73,5 +73,9 @@ they disagree, say so and fix the stale one.
 ## After changing code
 
 - Build the affected targets; for any visual change, rebuild the preview and look at the PNG.
+- Keep basic native Unity coverage for `src/core/` and each dashboard's `parse.cpp`
+  when it exists. Beyond that baseline, add automated tests only for major features
+  or changes to major behavior. Routine changes do not need new tests; run relevant
+  existing checks.
 - Update `DESIGN.md` for meaningful behaviour, contract, or flow changes.
 - Record only important, durable, non-obvious lessons (see the knowledge protocol).

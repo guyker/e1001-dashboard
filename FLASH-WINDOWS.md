@@ -16,18 +16,22 @@ model. The flashing computer does not need the project, VS Code, or PlatformIO.
    ```
 
 2. Connect the E1001 with a USB-C **data cable**, switch it on, and look under
-   **Ports (COM & LPT)** in Device Manager. Replace `COM7` below with the E1001's
-   port. Close any serial monitor or browser tab using it. If no port appears,
+   **Ports (COM & LPT)** in Device Manager. Close any serial monitor or browser
+   tab using the E1001's port. If no port appears,
    see the [Seeed driver instructions](https://wiki.seeedstudio.com/getting_started_with_reterminal_e1001/#preliminary).
    If the stock firmware is asleep, press the green wake button and retry.
+
+   ```powershell
+   $port = Read-Host 'Enter the E1001 COM port shown in Device Manager'
+   ```
 
 3. Check that the device reports ESP32-S3 and 32 MB flash. Before replacing the
    firmware, make a backup if you need to restore the current software and
    settings. The backup can contain your Wi-Fi credentials; keep it private.
 
    ```powershell
-   py -3 -m esptool --chip esp32s3 --port COM7 flash-id
-   py -3 -m esptool --chip esp32s3 --port COM7 read-flash 0x0 32MB e1001-stock-backup.bin
+   py -3 -m esptool --chip esp32s3 --port $port flash-id
+   py -3 -m esptool --chip esp32s3 --port $port read-flash 0x0 32MB e1001-stock-backup.bin
    ```
 
 4. Write the **merged** image at offset `0x0`. It contains the bootloader,
@@ -37,11 +41,12 @@ model. The flashing computer does not need the project, VS Code, or PlatformIO.
    existing settings even without a separate erase.
 
    ```powershell
-   py -3 -m esptool --chip esp32s3 --port COM7 --baud 115200 write-flash 0x0 e1001-dashboard.bin
+   py -3 -m esptool --chip esp32s3 --port $port --baud 115200 write-flash 0x0 e1001-dashboard.bin
    ```
 
-5. After the reset, expect **Today at a glance** with three sample cards. If
-   needed, power-cycle and watch boot output at **115200 baud**. A short panel
+5. After reset, the demo starts on the **Clock** dashboard with sample data.
+   Left/Right switch dashboards and Refresh redraws. If needed, power-cycle
+   and watch boot output at **115200 baud**. A short panel
    flash during a full refresh is normal. If flashing fails, do not bypass chip
    or flash protections; use the [Seeed Firmware Hub](https://seeed-projects.github.io/OSHW-reTerminal-Series-E-D/)
    for the E1001 factory image.
