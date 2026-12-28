@@ -24,17 +24,17 @@ Update each section's status as phases land.
 ```text
 src/
   app/               device only: wake cycle, button handling, sleep          (Arduino)
-  hal/               device only: panel, buttons, battery, RTC, Wi-Fi, HTTP,
+  hal/               device only: panel, buttons, battery, RTC, Wi-Fi, HTTP, SHT4x,
                      storage, time                                           (Arduino)
   core/              portable: dashboard contract, registry lookup, screen composition,
                      sample states, config parser/model and scheduler; later app state,
                      server envelope check                                   (no Arduino)
   ui/                portable: canvas, geometry, style tokens, icons, widgets (cards,
                      temperatures, battery, page dots), top bar, standard
-                     states (error panel, charge screen)                     (no Arduino)
+                     states (error panel, charge screen), SHT4x decoder      (no Arduino)
   dashboards/
     registry.cpp     the one list of compiled-in dashboards
-    clock/           model.hpp  view.cpp  sample.cpp  dashboard.cpp  (local data only)
+    clock/           model.hpp  view.cpp  sample.cpp  dashboard.cpp  sensor.cpp
     weather/         model.hpp  view.cpp  sample.cpp  dashboard.cpp  direct.cpp
                      open_meteo.*   later: parse.cpp  server.schema.json
   firmware.cpp       device entry point (stage 1: polling loop; phase 3: -> app::run())
@@ -68,6 +68,7 @@ Each dashboard is a folder with these parts and a namespace of its own:
 | `dashboard.cpp` | both | `extern const core::DashboardOps kDashboard = core::make_ops<Model, draw, sample>(id, title, icon)`, or `make_direct_ops<Model, draw, sample, fetch_direct>(id, title, icon, source)` |
 | `parse.cpp` | both | (phase 4/5) `parse(JsonObjectConst data, Model& out) -> FetchStatus`: validates and maps the dashboard's own JSON payload; used for the server source and unit-tested on Windows. Omit for local-only dashboards |
 | `direct.cpp` | both | `fetch_direct(const char* settings_json, const core::HttpTransport&, Model& out) -> FetchStatus`: calls a public API directly and maps it into the model, writing `out` only on success; unit-tested with a mock transport. Omit if the dashboard is server-only or local |
+| `sensor.cpp` | both | (local SHT4x dashboards) `update_sht4x(const core::sht4x::Reading&, Model&) -> FetchStatus`: applies a verified on-board reading to the model without touching hardware |
 | `server.schema.json` | docs | (phase 5) JSON Schema of the `data` object a server must return; required when `parse.cpp` exists |
 
 The registry adapts each folder to one interface (`src/core/dashboard.hpp`):
@@ -75,7 +76,7 @@ The registry adapts each folder to one interface (`src/core/dashboard.hpp`):
 ```cpp
 namespace core {
 enum class FetchStatus : uint8_t {
-  ok, no_network, timeout, http_error, parse_error, bad_settings, no_time };
+  ok, no_network, timeout, http_error, parse_error, bad_settings, no_time, sensor_error };
 
 struct DashboardInfo {
   const char* id;        // stable key used in config, cache files, and server URLs, e.g. "weather"
@@ -92,19 +93,21 @@ struct DashboardOps {    // function table; no virtual dispatch or heap needed
   void (*sample)(void* model);
   // nullptr when unsupported; writes the model only on ok:
   FetchStatus (*fetch_direct)(const char* settings_json, const HttpTransport&, void* model);
+  FetchStatus (*update_sht4x)(const sht4x::Reading&, void* model);
   // phase 4/5:
   // FetchStatus (*parse)(JsonObjectConst data, void* model);
-  // FetchStatus (*local)(const ViewContext&, void* model);                 e.g. clock sensor
 };
 }
 ```
 
 `core::make_ops<Model, draw, sample>()` builds the table from typed functions and checks
 at compile time that `Model` is trivially copyable and fits `kMaxModelBytes`.
+`core::make_sht4x_ops` adds the typed callback that applies a sensor reading.
 `src/dashboards/registry.cpp` declares each `kDashboard` and lists it in `kAll`; that is
 the only place that names dashboards.
 
-A dashboard with neither `fetch_direct` nor `parse` never wakes Wi-Fi.
+A dashboard with neither `fetch_direct` nor `parse` does not wake Wi-Fi for data. The clock
+may connect only when needed to obtain a valid system time; its SHT4x readings use I2C.
 
 Isolation rules enforced by the framework, not by each dashboard:
 
@@ -115,6 +118,9 @@ Isolation rules enforced by the framework, not by each dashboard:
   touch Wi-Fi, sleep, the panel, or buttons.
 - **Data.** A dashboard writes only its own `Model` buffer. The framework stores it in its
   own cache file and discards it if the size or schema version does not match.
+- **Local sensor.** The HAL reads and CRC-validates an SHT4x frame before calling the
+  dashboard's update callback. The callback validates and applies the complete reading;
+  sensor errors leave the last good model intact.
 - **Failure.** On a fetch error the framework keeps the last good model and shows it with a
   stale badge; with no good model it draws a standard error card naming the dashboard and
   the `FetchStatus`. The sleep cycle continues normally.
@@ -386,7 +392,7 @@ and sample state (`ok` by default), preserving the full contact sheet.
 | 2 | Portable configuration model/parser, schedule validation/calculation, native Unity tests | `pio test -e native`, Preview and Firmware builds | Done; config is loaded from LittleFS at boot |
 | 3 | Wake cycle, buttons, deep sleep, RTC state, partial refresh, battery | Device | |
 | 4 | Wi-Fi, time sync, HTTP wrapper, cache, config image in the ZIP, generic server fetcher and envelope check | Unit tests + device | Wi-Fi, NTP, HTTPS transport, config image done (not yet tested on the device); cache and server fetcher pending |
-| 5 | Clock and weather data sources; weather supports both `open-meteo` (direct, no API key) and `server`; clock reads the SHT4x; `tools/sample-server.py` | Unit tests, preview, device against both sources | Weather `open-meteo` done (unit-tested; not yet tested on the device); server source and SHT4x pending |
+| 5 | Clock and weather data sources; weather supports both `open-meteo` (direct, no API key) and `server`; clock reads the SHT4x; `tools/sample-server.py` | Unit tests, preview, device against both sources | Weather `open-meteo` and clock SHT4x implemented and unit-tested; SHT4x still needs device validation; server source pending |
 | Later | Status page, microSD config import, OTA, buzzer/LED feedback | Device | |
 
 ArduinoJson 7 (MIT) is approved for phase 2 (configuration and API parsing); pin it in
@@ -420,9 +426,11 @@ src/firmware.cpp (ESP32-S3)                    src/preview.cpp (Windows)
   calls `fetch_direct`, switches Wi-Fi off, and redraws. Refresh fetches now; while awake
   the current page is re-checked every second. The top bar shows real freshness
   (`core::freshness`), update time, and the last Wi-Fi result; battery is hidden. Local
-  pages (clock) only need Wi-Fi to set the clock, and show their error panel until the time
-  is valid; while it is invalid, retries use a fixed one-minute interval instead of the
-  schedule. The clock's indoor sensor values are still sample data. Buttons are polled, so
+  pages (clock) only need Wi-Fi to set the clock; SHT4x readings use I2C and are refreshed
+  on the clock page's schedule or by Refresh. The clock's sensor card shows "--" until a
+  valid reading arrives and retains its previous reading after a failed read. Clock pages
+  show their error panel until the time is valid; while it is invalid, retries use a fixed
+  one-minute interval instead of the schedule. Buttons are polled, so
   presses during a fetch (up to about 40 s) are missed. Each draw is a full refresh
   followed by `hibernate()`. No deep sleep, cache, or battery yet; data is lost on reset.
 - **Build outputs.** A merged image (bootloader 0x0, partition table 0x8000, OTA data

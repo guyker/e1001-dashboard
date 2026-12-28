@@ -2,6 +2,8 @@
 
 #include <cstdint>
 
+#include "core/dashboard.hpp"
+#include "core/sht4x.hpp"
 #include "ui/canvas.hpp"
 #include "ui/view_context.hpp"
 
@@ -20,5 +22,6 @@ struct Model {
 // Implemented in view.cpp and sample.cpp.
 void draw(const Model& model, const ui::Canvas& content, const ui::ViewContext& context);
 void sample(Model& model);
+core::FetchStatus update_sht4x(const core::sht4x::Reading& reading, Model& model);
 
 }  // namespace dashboards::clock

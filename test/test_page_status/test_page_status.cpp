@@ -38,6 +38,8 @@ void first_fetch_is_due_and_success_is_fresh_until_the_next_tick() {
     const std::int64_t at = kMidnight + 9 * 3600 + 41 * 60;
     TEST_ASSERT_TRUE(core::fetch_due(status, at, schedule, utc, nullptr));
     TEST_ASSERT_EQUAL_INT(ui::Freshness::none, core::freshness(status, at, schedule, utc, nullptr));
+    status.has_model = true;
+    TEST_ASSERT_EQUAL_INT(ui::Freshness::none, core::freshness(status, at, schedule, utc, nullptr));
 
     core::record_fetch(status, core::FetchStatus::ok, at, kLocal);
     TEST_ASSERT_FALSE(core::fetch_due(status, at + 3 * 60, schedule, utc, nullptr));

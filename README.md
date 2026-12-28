@@ -5,8 +5,9 @@ Custom Arduino C++ firmware for the Seeed reTerminal E1001: several dashboards
 buttons. Current state (see [DESIGN.md](DESIGN.md)): the firmware loads
 `config/device.json` from its LittleFS image, connects to Wi-Fi, sets the clock by NTP,
 and shows live Open-Meteo weather on its schedule; Left/Right switch pages and Refresh
-fetches now while the device stays awake. Deep sleep, caching, battery, the clock's
-sensor, and the server data source come in later phases.
+fetches now while the device stays awake. The clock dashboard reads the onboard SHT4x
+temperature/humidity sensor. Deep sleep, caching, battery, and the server data source
+come in later phases.
 
 AI assistants: start with [AGENTS.md](AGENTS.md); the design is in [DESIGN.md](DESIGN.md).
 

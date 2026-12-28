@@ -29,7 +29,7 @@ ui::Freshness freshness(const PageStatus& status, std::int64_t now, const Schedu
     if (status.attempted && status.last_status != FetchStatus::ok) {
         return ui::Freshness::failed;
     }
-    if (!status.has_model) {
+    if (!status.has_model || !status.has_update) {
         return ui::Freshness::none;
     }
     if (status.has_update && tick_passed(status.updated, now, schedule, to_local, context)) {

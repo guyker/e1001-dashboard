@@ -11,6 +11,7 @@ const char* to_text(FetchStatus status) {
         case FetchStatus::parse_error: return "The data source sent unexpected data";
         case FetchStatus::bad_settings: return "The dashboard settings are invalid";
         case FetchStatus::no_time: return "The clock could not be set";
+        case FetchStatus::sensor_error: return "The indoor sensor could not be read";
     }
     return "Unknown error";
 }

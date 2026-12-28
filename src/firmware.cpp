@@ -14,6 +14,7 @@
 #include "hal/config_store.hpp"
 #include "hal/https.hpp"
 #include "hal/network.hpp"
+#include "hal/sht4x.hpp"
 
 // Stage 1 firmware: shows the dashboards enabled in /device.json with live data. Left/Right
 // switch pages and Refresh fetches now, by polling while awake. Data is fetched at boot, when
@@ -93,11 +94,14 @@ void show(int index) {
     const std::int64_t now = hal::now_epoch();
     // A local page such as the clock is meaningless without the time; show its error panel.
     const bool local_without_time = is_local(page) && !hal::clock_valid();
+    const bool uses_sht4x = page.ops->update_sht4x != nullptr;
     core::ScreenState state{};
     state.page_index = index;
     state.page_count = page_count;
     if (local_without_time) {
         state.freshness = page.status.attempted ? ui::Freshness::failed : ui::Freshness::none;
+    } else if (uses_sht4x) {
+        state.freshness = core::freshness(page.status, now, schedule_of(page), hal::to_local, nullptr);
     } else if (is_local(page)) {
         state.freshness = ui::Freshness::fresh;
     } else {
@@ -117,7 +121,7 @@ void show(int index) {
     push_frame();
 }
 
-// Connects only as long as needed: local pages need the network just to set the clock.
+// Connects only as long as needed: local pages use Wi-Fi only to set an invalid clock.
 core::FetchStatus fetch(Page& page) {
     const bool local = is_local(page);
     const char* direct = page.ops->info.direct_source;
@@ -125,8 +129,27 @@ core::FetchStatus fetch(Page& page) {
         (direct == nullptr || std::strcmp(page.config->source, direct) != 0)) {
         return core::FetchStatus::bad_settings;  // the server source arrives in phase 5
     }
-    if (local && hal::clock_valid()) {
-        return core::FetchStatus::ok;
+    if (local) {
+        if (!hal::clock_valid()) {
+            if (!hal::wifi_connect(config.wifi, kWifiTimeoutMs)) {
+                wifi_state = ui::WifiState::failed;
+                return core::FetchStatus::no_network;
+            }
+            wifi_state = ui::WifiState::connected;
+            const bool time_ready = hal::sync_time(config.time, kNtpTimeoutMs);
+            hal::wifi_off();
+            if (!time_ready) {
+                return core::FetchStatus::no_time;
+            }
+        }
+        if (page.ops->update_sht4x == nullptr) {
+            return core::FetchStatus::ok;
+        }
+        core::sht4x::Reading reading{};
+        if (!hal::read_sht4x(reading)) {
+            return core::FetchStatus::sensor_error;
+        }
+        return page.ops->update_sht4x(reading, page.model);
     }
     if (!hal::wifi_connect(config.wifi, kWifiTimeoutMs)) {
         wifi_state = ui::WifiState::failed;
@@ -201,7 +224,7 @@ bool load_pages(char* problem, std::size_t size) {
         page.due_known = false;
         page.attempted_ms = 0;
         if (is_local(page)) {
-            ops->sample(page.model);  // local sensors arrive in phase 4
+            std::memset(page.model, 0, ops->info.model_size);
             page.status.has_model = true;
         }
     }

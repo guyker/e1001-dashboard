@@ -45,7 +45,9 @@ config image is regenerated.
        `server.schema.json` describing that object; add a unit test for `parse` with
        valid, missing-field, and wrong-type payloads, and a sample payload for
        `tools/sample-server.py`.
-     - Local data only: `local`, and no network functions.
+     - Local SHT4x data: use `core::make_sht4x_ops` and implement
+       `update_sht4x` in portable `sensor.cpp`; hardware reads belong in `hal/`.
+       Other local-only dashboards use `make_ops` and no network functions.
      In every path return a `FetchStatus` for every failure instead of partially filling
      the model, and read settings from the `settings_json` you receive, never globals.
    - `sample.cpp`: realistic sample models, including long text, so the preview shows
