@@ -42,8 +42,8 @@ pio test -e native          # native Unity tests for core config/schedule
 ```
 
 Traps:
-- No device is connected to this PC. Never upload, flash, or open a serial port here;
-  flashing happens on another Windows PC from the ZIP.
+- Never upload, flash, or open a serial port from the development workflow. Device
+  operators flash the packaged ZIP separately using `FLASH-WINDOWS.md`.
 - The preview proves pixels only. Refresh timing, ghosting, buttons, sleep, battery, and
   Wi-Fi need the real E1001; say so when a change depends on them.
 - `pio` may not be on `PATH`; the build script falls back to `~\.platformio\penv\Scripts\pio.exe`.

@@ -9,9 +9,9 @@ description: >-
 
 # E1001 development loop
 
-Run everything from the repository root in PowerShell. No device is attached to this PC:
-never run `pio run -t upload`, `pio device monitor`, `esptool write-flash`, or open a COM
-port here.
+Run everything from the repository root in PowerShell. Never upload, flash, or open a
+serial port from the development workflow. Device operators use the packaged ZIP and
+`FLASH-WINDOWS.md` separately.
 
 ## Commands
 
