@@ -33,11 +33,7 @@ int check_config(const char* path) {
     core::ConfigError error{};
     if (!core::parse_config(json, static_cast<std::size_t>(input.gcount()),
                             core::all_dashboards(), config, error)) {
-        // Unknown keys may contain arbitrary user text; do not echo them.
-        if (std::string_view(error.reason) != "unknown field") {
-            std::cerr << error.path << ": ";
-        }
-        std::cerr << error.reason << '\n';
+        std::cerr << error.path << ": " << error.reason << '\n';
         return 1;
     }
     std::cout << "Configuration is valid.\n";
@@ -129,6 +125,7 @@ int main(int argc, char* argv[]) {
         if (argc >= 3 && dashboard_id != dashboard.info.id) {
             continue;
         }
+        dashboard.init_model(model);
         dashboard.sample(model);
         for (core::SampleState state : core::kAllSampleStates) {
             if (argc >= 3 && state_name != core::to_name(state)) {

@@ -341,12 +341,12 @@ void test_configRejectsInvalidDashboardFieldTypes() {
 
 void test_configRejectsUnknownFieldsInsteadOfSilentlyIgnoringThem() {
     constexpr char json[] =
-        R"({"unexpected":1,"dashboards":[{"id":"clock","enabled":true}]})";
+        R"({"wifi":{"ssid":"home","password":"","unexpected":1},"dashboards":[{"id":"clock","enabled":true}]})";
     core::DeviceConfig config{};
     core::ConfigError error{};
 
     TEST_ASSERT_FALSE(parse(json, config, error));
-    TEST_ASSERT_EQUAL_STRING("$.unexpected", error.path);
+    TEST_ASSERT_EQUAL_STRING("$.wifi", error.path);
     TEST_ASSERT_EQUAL_STRING("unknown field", error.reason);
 }
 

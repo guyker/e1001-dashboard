@@ -1,5 +1,6 @@
 #include <unity.h>
 
+#include "core/registry.hpp"
 #include "core/sht4x.hpp"
 #include "dashboards/clock/model.hpp"
 
@@ -75,6 +76,18 @@ void applies_valid_reading_and_preserves_model_on_invalid_values() {
     TEST_ASSERT_EQUAL_INT(updated.has_sensor, model.has_sensor);
 }
 
+void constructs_clock_model_in_framework_storage_before_sensor_updates() {
+    const auto* ops = core::find_dashboard("clock");
+    TEST_ASSERT_NOT_NULL(ops);
+    alignas(std::max_align_t) unsigned char storage[core::kMaxModelBytes];
+    ops->init_model(storage);
+    const auto* model = reinterpret_cast<const dashboards::clock::Model*>(storage);
+    TEST_ASSERT_FALSE(model->has_sensor);
+    TEST_ASSERT_EQUAL_INT(core::FetchStatus::ok, ops->update_sht4x({237, 43}, storage));
+    TEST_ASSERT_TRUE(model->has_sensor);
+    TEST_ASSERT_EQUAL_INT(237, model->indoor_temp_c10);
+}
+
 }  // namespace
 
 void setUp() {}
@@ -85,5 +98,6 @@ int main() {
     RUN_TEST(decodes_sht4x_measurement_and_clamps_humidity);
     RUN_TEST(rejects_bad_crc_or_out_of_range_temperature_without_changing_output);
     RUN_TEST(applies_valid_reading_and_preserves_model_on_invalid_values);
+    RUN_TEST(constructs_clock_model_in_framework_storage_before_sensor_updates);
     return UNITY_END();
 }

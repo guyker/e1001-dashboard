@@ -91,6 +91,7 @@ struct DashboardInfo {
 
 struct DashboardOps {    // function table; no virtual dispatch or heap needed
   DashboardInfo info;
+  void (*init_model)(void* storage);
   void (*draw)(const void* model, const ui::Canvas&, const ui::ViewContext&);
   void (*sample)(void* model);
   // nullptr when unsupported; writes the model only on ok:
@@ -103,7 +104,8 @@ struct DashboardOps {    // function table; no virtual dispatch or heap needed
 ```
 
 `core::make_ops<Model, draw, sample>()` builds the table from typed functions and checks
-at compile time that `Model` is trivially copyable and fits `kMaxModelBytes`.
+at compile time that `Model` is trivially copyable and fits the buffer's size and alignment.
+Both hosts call `init_model` on aligned storage before any callback accesses it as a `Model`.
 `core::make_sht4x_ops` adds the typed callback that applies a sensor reading.
 `src/dashboards/registry.cpp` declares each `kDashboard` and lists it in `kAll`; that is
 the only place that names dashboards.
@@ -115,17 +117,17 @@ Isolation rules enforced by the framework, not by each dashboard:
 
 - **Drawing area.** `draw` receives a canvas clipped to the content area below the top bar;
   it cannot draw over the bar or outside its area.
-- **Time budget.** Each fetch (direct or server) runs with a deadline (default 15 s); the
-  HTTP wrapper enforces connect/read timeouts and a maximum body size. Dashboards never
-  touch Wi-Fi, sleep, the panel, or buttons.
-- **Data.** A dashboard writes only its own `Model` buffer. The framework stores it in its
-  own cache file and discards it if the size or schema version does not match.
+- **Time budget.** Each Open-Meteo client call has a 15 s budget; the weather dashboard
+  makes separate current and daily calls. The HTTP wrapper bounds the caller's wait and caps
+  body size. Dashboards never touch Wi-Fi, sleep, the panel, or buttons.
+- **Data.** A dashboard writes only its own `Model` buffer. Stage 1 keeps it in RAM;
+  persistent caching and size/schema checks on cache load are planned.
 - **Local sensor.** The HAL reads and CRC-validates an SHT4x frame before calling the
   dashboard's update callback. The callback validates and applies the complete reading;
   sensor errors leave the last good model intact.
-- **Failure.** On a fetch error the framework keeps the last good model and shows it with a
-  stale badge; with no good model it draws a standard error card naming the dashboard and
-  the `FetchStatus`. The sleep cycle continues normally.
+- **Failure.** On a fetch error the framework keeps the last drawable model and shows it with a
+  Failed badge; Stale means a scheduled update is overdue. With no drawable model it draws a
+  standard error card naming the dashboard and the `FetchStatus`.
 - **Removal.** Deleting a folder and its registry line removes it; configuration entries
   with an unknown `id` are rejected, whether enabled or disabled.
 
@@ -168,22 +170,26 @@ the previous data. Hourly data is not shown yet.
 The client and mapping use static or caller-supplied buffers. The ESP-IDF Wi-Fi, TLS,
 and `esp_http_client` stacks allocate internally during a connection; that SDK heap use is
 accepted, and the transport closes and frees its client after every request. The transport
-reads the body with `esp_http_client_read`, so the request deadline and body cap are
-enforced even when a server sends slowly.
+reads the body in bounded chunks on a single worker task with its own URL and response
+storage. The caller stops waiting at the deadline even when an SDK call takes longer.
+An expired request keeps the worker slot until it returns and cleans up; new requests
+fail fast while that slot is busy. The caller never frees a client still in use.
 
-Each dashboard chooses its source in its own `settings.source` (hybrid, per dashboard):
+The hybrid design chooses the source per dashboard via `settings.source`. Stage 1 implements
+the weather dashboard's single direct source (`"open-meteo"`, also the default) and the Clock's
+local source. An unsupported explicit source on the weather page fails the fetch with
+`bad_settings`; the Clock does not consult `settings.source`. The server path below is planned:
 
 | `source` | Who fetches | Use when |
 |---|---|---|
-| a name from `direct_sources`, e.g. `"open-meteo"` | the dashboard's `fetch_direct`, over HTTPS | a public API is small, needs no OAuth, and its key may live on the device |
+| the declared `direct_source`, e.g. `"open-meteo"` | the dashboard's `fetch_direct`, over HTTPS | a public API is small, needs no OAuth, and its key may live on the device |
 | `"server"` | the framework's generic server fetcher, then the dashboard's `parse` | the data needs OAuth (calendar, mail), private credentials, merging several services, or heavy processing |
-| omitted | the first entry of `direct_sources`; else `"server"` if `parse` exists; else local | |
+| omitted | the declared `direct_source`; else `"server"` if `parse` exists; else local | |
 
-Unsupported provider values are rejected when the configuration loads after each dashboard
-declares its supported sources. Phase 2 validates `source` as a nonempty string and requires
-top-level server settings for `"server"`, but provider-capability validation awaits that
-dashboard metadata. Both paths produce the same `Model`, so the view, cache, stale badge, and
-error card do not know which source was used.
+The portable parser validates the source token and requires top-level server settings for
+`"server"` on enabled pages, but does not check per-dashboard provider capabilities. Direct
+and server data are intended to fill the same `Model` so rendering and freshness are
+source-agnostic.
 
 ### Server contract (version 1)
 
@@ -229,7 +235,7 @@ bitmaps are out of scope; JSON keeps the shared top bar, UI kit, and preview aut
 ## Configuration
 
 One JSON document, `config/device.json` (git-ignored; template `config/device.example.json`).
-The planned firmware build will pack it into a LittleFS image for the `spiffs` partition
+The firmware build packs it, when present, into a LittleFS image for the `spiffs` partition
 (`0x1910000`, 6.75 MiB) shipped as a separate file in the flashing ZIP, so it can be
 re-flashed without rebuilding the app. A `config.json` on the microSD card, if present,
 replaces the stored copy on the next boot (later phase).
@@ -265,21 +271,22 @@ replaces the stored copy on the next boot (later phase).
   JSON, caps ArduinoJson's document allocator at 24 KiB and nesting at 12, and stores the
   resulting model and compact per-dashboard settings in fixed-size buffers. Invalid syntax,
   unknown fields/IDs, duplicate IDs, invalid types/ranges/windows, or capacity exhaustion
-  return a path and reason. Parsing is transactional: a failed parse leaves the caller's
+  return a path and reason. Unknown fields identify the containing object without echoing
+  the raw key. Parsing is transactional: a failed parse leaves the caller's
   previous model unchanged. Dashboard entries must have unique compiled IDs and an explicit
   `enabled` boolean; at least one must be enabled. Enabled indices retain the configured order.
 - A dashboard schedule's presence is distinct from its value: an explicit empty schedule
   overrides the device default and disables scheduled updates for that dashboard. Settings
-  are preserved as compact JSON for later direct/server implementations. A present source
+  are preserved as compact JSON for direct and future server implementations. A present source
   must be a nonempty ASCII token (letters, digits, dot, underscore or hyphen); `"server"`
-  requires the top-level server object when its dashboard is enabled. Per-dashboard provider
-  capability validation remains pending until the dashboard contract declares supported
-  sources; Phase 2 cannot identify an unsupported direct provider yet.
+  requires the top-level server object when its dashboard is enabled. See "Data sources"
+  for the distinction between parser validation and fetch-time support.
 - Validation is portable source code. The firmware reads `/device.json` at boot
   (`hal/config_store`, never formatting the partition) and shows a full-screen
   **Device setup needed** page naming the path and reason when it is missing or invalid.
-  `tools/build.ps1 Firmware` builds `e1001-config.bin` from `config/device.json` when it
-  exists (otherwise it warns and omits the image).
+  `tools/build.ps1 Firmware` validates a snapshot of `config/device.json` with the same
+  parser before building `e1001-config.bin`. If validation fails, it leaves the previous
+  ZIP untouched; if the file is absent, it warns and omits the image.
 - Secrets live only in `config/device.json` and the generated image, never in tracked files.
 
 ## Schedule
@@ -306,6 +313,8 @@ A schedule is a list of `[from, to)` windows in local time with `every` minutes.
   enumerate dashboards or fetch data.
 
 ## Wake cycle
+
+This is the planned deep-sleep flow. See "Current code" for stage 1's polling behavior.
 
 ```mermaid
 stateDiagram-v2
@@ -410,7 +419,7 @@ core::render_dashboard(ops, model, ScreenState, frame)
                                         |
 src/firmware.cpp (ESP32-S3)                    src/preview.cpp (Windows)
   stage 1: config, Wi-Fi/NTP, live data          every dashboard x SampleState
-  writes frame to UC8179, full refresh           writes PBM -> tools/preview-png.py
+  writes frame to UC8179                         writes PBM -> tools/preview-png.py
 ```
 
 - **One renderer, two hosts.** `ui/`, `core/`, and dashboard views use only the C core of
@@ -432,9 +441,14 @@ src/firmware.cpp (ESP32-S3)                    src/preview.cpp (Windows)
   on the clock page's schedule or by Refresh. The clock's sensor card shows "--" until a
   valid reading arrives and retains its previous reading after a failed read. Clock pages
   show their error panel until the time is valid; while it is invalid, retries use a fixed
-  one-minute interval instead of the schedule. Buttons are polled, so
-  presses during a fetch (up to about 40 s) are missed. Each draw is a full refresh
-  followed by `hibernate()`. No deep sleep, cache, or battery yet; data is lost on reset.
+  one-minute interval instead of the schedule. When the visible Clock has valid time, a
+  minute change redraws it without fetching data, including during schedule pauses.
+  These clock-only redraws use partial refresh, supplying the previous frame after
+  hibernation; the next redraw after `display.full_refresh_every` partials (default 10)
+  is full. Other draws are full. The panel hibernates after each refresh.
+  A timer debounces buttons independently of rendering and network work; presses
+  are handled in order from a bounded queue as the loop becomes available.
+  No device deep sleep, persistent cache, or battery yet; data is lost on reset.
 - **Build outputs.** A merged image (bootloader 0x0, partition table 0x8000, OTA data
   0xE000, app 0x10000) using the 32 MB `default_32MB.csv` layout, checked by
   `tools/verify-image.py` before packaging, plus `e1001-config.bin` (LittleFS, 0x1910000)

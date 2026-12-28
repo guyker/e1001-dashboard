@@ -1,6 +1,8 @@
 #include <Arduino.h>
 #include <SPI.h>
 #include <gdey/GxEPD2_750_GDEY075T7.h>
+#include <freertos/queue.h>
+#include <freertos/timers.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -34,6 +36,9 @@ constexpr int kButtonRight = 4;
 constexpr int kButtonLeft = 5;
 constexpr std::uint32_t kPanelSpiHz = 2000000;
 constexpr std::uint32_t kDebounceMs = 50;
+constexpr std::uint32_t kButtonSampleMs = 10;
+constexpr std::size_t kButtonQueueDepth = 16;
+constexpr unsigned kDefaultFullRefreshEvery = 10;
 constexpr std::uint32_t kScheduleCheckMs = 1000;
 constexpr unsigned kWifiTimeoutMs = 15000;
 constexpr unsigned kNtpTimeoutMs = 10000;
@@ -65,20 +70,47 @@ int page_count = 0;
 int current = 0;
 ui::WifiState wifi_state = ui::WifiState::unknown;
 std::uint32_t last_schedule_check = 0;
+std::int64_t displayed_minute = -1;
+unsigned partial_refreshes = 0;
 
+enum class ButtonAction : std::uint8_t { left, right, refresh };
 struct Button {
     int pin;
-    bool was_pressed;
-    std::uint32_t changed_at;
+    ButtonAction action;
+    bool raw_pressed = false;
+    bool stable_pressed = false;
+    std::uint32_t changed_at = 0;
 };
 
-Button buttons[] = {{kButtonLeft, false, 0}, {kButtonRight, false, 0}, {kButtonRefresh, false, 0}};
+Button buttons[] = {{kButtonLeft, ButtonAction::left}, {kButtonRight, ButtonAction::right},
+                    {kButtonRefresh, ButtonAction::refresh}};
+StaticQueue_t button_queue_storage;
+std::uint8_t button_events[kButtonQueueDepth * sizeof(ButtonAction)];
+QueueHandle_t button_queue;
+StaticTimer_t button_timer_storage;
 
-void push_frame() {
+void sample_buttons(TimerHandle_t) {
+    const std::uint32_t now = millis();
+    for (Button& button : buttons) {
+        const bool down = digitalRead(button.pin) == LOW;
+        if (down != button.raw_pressed) {
+            button.raw_pressed = down;
+            button.changed_at = now;
+        } else if (down != button.stable_pressed && now - button.changed_at >= kDebounceMs) {
+            button.stable_pressed = down;
+            if (down && xQueueSend(button_queue, &button.action, 0) != pdPASS) {
+                ESP_LOGW("E1001", "Button queue full; press dropped");
+            }
+        }
+    }
+}
+
+void push_frame(bool partial = false) {
     // The controller takes 0 for black; the shared frame uses 1.
     panel.writeImageForFullRefresh(frame.data(), 0, 0, ui::kScreenWidth, ui::kScreenHeight, true);
-    panel.refresh(false);
+    panel.refresh(partial);
     panel.hibernate();
+    partial_refreshes = partial ? partial_refreshes + 1 : 0;
 }
 
 bool is_local(const Page& page) {
@@ -89,7 +121,7 @@ const core::Schedule& schedule_of(const Page& page) {
     return core::effective_schedule(config, *page.config);
 }
 
-void show(int index) {
+void show(int index, bool clock_tick = false) {
     Page& page = pages[index];
     const std::int64_t now = hal::now_epoch();
     // A local page such as the clock is meaningless without the time; show its error panel.
@@ -115,10 +147,18 @@ void show(int index) {
     state.battery_percent = -1;  // battery measurement arrives with phase 3
     state.battery_low = false;
     const bool drawable = page.status.has_model && !local_without_time;
+    const unsigned limit = config.display.present ? config.display.full_refresh_every
+                                                  : kDefaultFullRefreshEvery;
+    const bool partial = clock_tick && partial_refreshes < limit;
+    if (partial) {
+        // Hibernate can lose controller RAM; supply the frame still shown on the panel.
+        panel.writeImageToPrevious(frame.data(), 0, 0, ui::kScreenWidth, ui::kScreenHeight, true);
+    }
     core::render_dashboard(*page.ops, drawable ? page.model : nullptr, state, frame);
     Serial.printf("E1001: showing '%s' (%d/%d), status: %s\n", page.ops->info.id, index + 1,
                   page_count, core::to_text(page.status.last_status));
-    push_frame();
+    push_frame(partial);
+    displayed_minute = hal::clock_valid() ? now / 60 : -1;
 }
 
 // Connects only as long as needed: local pages use Wi-Fi only to set an invalid clock.
@@ -223,28 +263,14 @@ bool load_pages(char* problem, std::size_t size) {
         page.status = core::PageStatus{};
         page.due_known = false;
         page.attempted_ms = 0;
-        if (is_local(page)) {
-            std::memset(page.model, 0, ops->info.model_size);
-            page.status.has_model = true;
-        }
+        ops->init_model(page.model);
+        page.status.has_model = is_local(page);
     }
     if (page_count == 0) {
         std::snprintf(problem, size, "$.dashboards: no dashboard is enabled");
         return false;
     }
     return true;
-}
-
-// Returns true once per press (falling edge, debounced). Buttons are active low.
-bool pressed(Button& button) {
-    const bool down = digitalRead(button.pin) == LOW;
-    const std::uint32_t now = millis();
-    if (down == button.was_pressed || now - button.changed_at < kDebounceMs) {
-        return false;
-    }
-    button.was_pressed = down;
-    button.changed_at = now;
-    return down;
 }
 
 }  // namespace
@@ -271,6 +297,17 @@ void setup() {
         page_count = 0;
         return;
     }
+    button_queue = xQueueCreateStatic(kButtonQueueDepth, sizeof(ButtonAction), button_events,
+                                     &button_queue_storage);
+    TimerHandle_t timer = xTimerCreateStatic("Buttons", pdMS_TO_TICKS(kButtonSampleMs), pdTRUE,
+                                             nullptr, sample_buttons, &button_timer_storage);
+    if (button_queue == nullptr || timer == nullptr || xTimerStart(timer, 0) != pdPASS) {
+        Serial.println("E1001: could not start button sampling");
+        core::render_setup_screen("Could not start button sampling; restart the device.", frame);
+        push_frame();
+        page_count = 0;
+        return;
+    }
     open(0);
 }
 
@@ -279,18 +316,21 @@ void loop() {
         delay(1000);
         return;
     }
-    if (pressed(buttons[0])) {
-        open((current + page_count - 1) % page_count);
-    } else if (pressed(buttons[1])) {
-        open((current + 1) % page_count);
-    } else if (pressed(buttons[2])) {
-        refresh(current);
-        show(current);
+    ButtonAction action;
+    if (xQueueReceive(button_queue, &action, 0) == pdPASS) {
+        switch (action) {
+            case ButtonAction::left: open((current + page_count - 1) % page_count); break;
+            case ButtonAction::right: open((current + 1) % page_count); break;
+            case ButtonAction::refresh: refresh(current); show(current); break;
+        }
     } else if (millis() - last_schedule_check >= kScheduleCheckMs) {
         last_schedule_check = millis();
         if (due(current)) {
             refresh(current);
             show(current);
+        } else if (pages[current].ops->info.redraw_each_minute && hal::clock_valid() &&
+                   displayed_minute != hal::now_epoch() / 60) {
+            show(current, displayed_minute >= 0);
         }
     }
     delay(10);

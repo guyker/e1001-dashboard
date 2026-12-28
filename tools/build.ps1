@@ -130,6 +130,38 @@ $partitions = Join-Path $buildDir 'partitions.bin'
 py -3 (Join-Path $PSScriptRoot 'verify-image.py') $factory $app $partitions
 if ($LASTEXITCODE -ne 0) { throw 'Merged firmware verification failed; no new bundle was created.' }
 
+# Validate the exact private snapshot that buildfs will package.
+$deviceConfig = Join-Path $root 'config\device.json'
+$fsImage = $null
+if (Test-Path -LiteralPath $deviceConfig -PathType Leaf) {
+    $staging = Join-Path $root ('out\config-image-' + [guid]::NewGuid().ToString('N'))
+    $dataDir = Join-Path $staging 'data'
+    New-Item -ItemType Directory -Path $dataDir -Force | Out-Null
+    $previousDataDir = $env:PLATFORMIO_DATA_DIR
+    $previousBuildDir = $env:PLATFORMIO_BUILD_DIR
+    try {
+        $snapshot = Join-Path $dataDir 'device.json'
+        Copy-Item -LiteralPath $deviceConfig -Destination $snapshot
+        & $PSCommandPath Config-Check -ConfigPath $snapshot
+        # PlatformIO invalidates build outputs when the data directory changes.
+        $env:PLATFORMIO_DATA_DIR = $dataDir
+        $env:PLATFORMIO_BUILD_DIR = Join-Path $staging 'build'
+        & $pioPath run -d $root -e e1001 -t buildfs
+        if ($LASTEXITCODE -ne 0) { throw "Configuration image build failed (exit $LASTEXITCODE)." }
+        $builtFs = Join-Path $env:PLATFORMIO_BUILD_DIR 'e1001\littlefs.bin'
+        $expectedFsBytes = 0x6C0000  # the spiffs partition in default_32MB.csv
+        if ((Get-Item -LiteralPath $builtFs).Length -ne $expectedFsBytes) {
+            throw "littlefs.bin does not match the $expectedFsBytes-byte spiffs partition."
+        }
+        $fsImage = Join-Path $buildDir 'littlefs.bin'
+        Copy-Item -LiteralPath $builtFs -Destination $fsImage -Force
+    } finally {
+        $env:PLATFORMIO_DATA_DIR = $previousDataDir
+        $env:PLATFORMIO_BUILD_DIR = $previousBuildDir
+        Remove-Item -LiteralPath $staging -Recurse -Force
+    }
+}
+
 $bundle = Join-Path $out 'e1001-windows'
 if (Test-Path -LiteralPath $bundle) { Remove-Item -LiteralPath $bundle -Recurse -Force }
 New-Item -ItemType Directory -Path $bundle -Force | Out-Null
@@ -142,34 +174,14 @@ $hash = (Get-FileHash -LiteralPath $image -Algorithm SHA256).Hash
 $checksums = @("$hash  e1001-dashboard.bin")
 $files = @($image, $checksum, $guide)
 
-# The configuration (with the Wi-Fi password) travels as a separate LittleFS image so that
-# it never enters git or the firmware binary.
-$deviceConfig = Join-Path $root 'config\device.json'
-if (Test-Path -LiteralPath $deviceConfig -PathType Leaf) {
-    $configBytes = (Get-Item -LiteralPath $deviceConfig).Length
-    if ($configBytes -gt 8192) { throw "config\device.json is $configBytes bytes; the device reads at most 8192." }
-    try { Get-Content -LiteralPath $deviceConfig -Raw | ConvertFrom-Json | Out-Null }
-    catch { throw "config\device.json is not valid JSON: $($_.Exception.Message)" }
-    $dataDir = Join-Path $root '.pio\config-image'
-    if (Test-Path -LiteralPath $dataDir) { Remove-Item -LiteralPath $dataDir -Recurse -Force }
-    New-Item -ItemType Directory -Path $dataDir -Force | Out-Null
-    Copy-Item -LiteralPath $deviceConfig -Destination (Join-Path $dataDir 'device.json')
-    $env:PLATFORMIO_DATA_DIR = $dataDir
-    try { & $pioPath run -d $root -e e1001 -t buildfs }
-    finally { Remove-Item Env:PLATFORMIO_DATA_DIR }
-    if ($LASTEXITCODE -ne 0) { throw "Configuration image build failed (exit $LASTEXITCODE)." }
-    $fsImage = Join-Path $buildDir 'littlefs.bin'
-    $expectedFsBytes = 0x6C0000  # the spiffs partition in default_32MB.csv
-    if ((Get-Item -LiteralPath $fsImage).Length -ne $expectedFsBytes) {
-        throw "littlefs.bin does not match the $expectedFsBytes-byte spiffs partition."
-    }
+if ($fsImage) {
     $configImage = Join-Path $bundle 'e1001-config.bin'
     Copy-Item -LiteralPath $fsImage -Destination $configImage
     $configHash = (Get-FileHash -LiteralPath $configImage -Algorithm SHA256).Hash
     $checksums += "$configHash  e1001-config.bin"
     $files += $configImage
 } else {
-    Write-Warning 'config\device.json was not found; the bundle has no e1001-config.bin and the device will show its setup screen. Copy config\device.example.json to config\device.json and fill it in.'
+    Write-Warning 'config\device.json was not found; the bundle has no e1001-config.bin. A device without a valid installed config will show its setup screen.'
 }
 
 Set-Content -LiteralPath $checksum -Value $checksums -Encoding Ascii

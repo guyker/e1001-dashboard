@@ -5,7 +5,7 @@ title: "Each dashboard chooses its data source: direct public API or the user's 
 area: [dashboards, firmware]
 status: active
 created: 2026-12-27
-reviewed: 2026-12-27
+reviewed: 2026-12-28
 cites:
   - path: DESIGN.md
     symbol: "Data sources"

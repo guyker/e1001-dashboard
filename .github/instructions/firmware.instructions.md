@@ -30,7 +30,8 @@ before using it, and add it here.
   bus and block refreshes.
 - Always hibernate the panel after a refresh, and before deep sleep. A panel left powered
   fades and wastes battery.
-- Use full refreshes by default. Partial refreshes are faster but leave ghosting; if one
+- Use full refreshes by default. Clock-only minute redraws use partial refreshes without a
+  sensor read. Partial refreshes are faster but leave ghosting; if one
   is used, force a full refresh periodically.
 - Every wait must be bounded. A hung Wi-Fi connect, HTTP request, or panel BUSY must time
   out and still let the device show an error state and sleep.

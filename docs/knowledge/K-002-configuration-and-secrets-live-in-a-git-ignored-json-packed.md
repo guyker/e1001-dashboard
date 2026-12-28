@@ -5,7 +5,7 @@ title: "Configuration and secrets live in a git-ignored JSON packed into a Littl
 area: [firmware, tooling]
 status: active
 created: 2026-12-27
-reviewed: 2026-12-27
+reviewed: 2026-12-28
 cites:
   - path: DESIGN.md
     symbol: Configuration

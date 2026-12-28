@@ -133,9 +133,8 @@ bool validate_keys(JsonObjectConst object, const char* path, const char* const* 
     for (JsonPairConst pair : object) {
         const char* key = pair.key().c_str();
         if (!starts_with_underscore(key) && !contains(allowed, allowed_count, key)) {
-            char field_path[96]{};
-            make_path(field_path, path, key);
-            return fail(error, field_path, "unknown field");
+            // Diagnostics may be shown on the device or logged; keys are untrusted text.
+            return fail(error, path, "unknown field");
         }
     }
     return true;
