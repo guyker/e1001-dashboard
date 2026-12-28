@@ -1,0 +1,62 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "E1001: Build firmware",
+      "type": "process",
+      "command": "powershell.exe",
+      "args": ["-NoProfile", "-File", "${workspaceFolder}\\tools\\build.ps1", "Build"],
+      "group": { "kind": "build", "isDefault": true },
+      "problemMatcher": []
+    },
+    {
+      "label": "E1001: Run all previews",
+      "type": "process",
+      "command": "powershell.exe",
+      "args": ["-NoProfile", "-File", "${workspaceFolder}\\tools\\build.ps1", "Run"],
+      "problemMatcher": []
+    },
+    {
+      "label": "E1001: Capture dashboard",
+      "type": "process",
+      "command": "powershell.exe",
+      "args": ["-NoProfile", "-File", "${workspaceFolder}\\tools\\build.ps1", "Run", "${input:dashboard}", "-State", "${input:state}"],
+      "problemMatcher": []
+    },
+    {
+      "label": "E1001: Test",
+      "type": "process",
+      "command": "powershell.exe",
+      "args": ["-NoProfile", "-File", "${workspaceFolder}\\tools\\build.ps1", "Test"],
+      "group": "test",
+      "problemMatcher": []
+    },
+    {
+      "label": "E1001: Check",
+      "type": "process",
+      "command": "powershell.exe",
+      "args": ["-NoProfile", "-File", "${workspaceFolder}\\tools\\build.ps1", "Check"],
+      "problemMatcher": []
+    },
+    {
+      "label": "E1001: Validate device config",
+      "type": "process",
+      "command": "powershell.exe",
+      "args": ["-NoProfile", "-File", "${workspaceFolder}\\tools\\build.ps1", "Config-Check"],
+      "problemMatcher": []
+    },
+    {
+      "label": "E1001: Compare dashboard preview",
+      "type": "process",
+      "command": "powershell.exe",
+      "args": ["-NoProfile", "-File", "${workspaceFolder}\\tools\\build.ps1", "Diff-Preview", "${input:dashboard}", "-State", "${input:state}", "-Baseline", "${input:baseline}"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": []
+    }
+  ],
+  "inputs": [
+    { "id": "dashboard", "type": "promptString", "description": "Dashboard ID (for example: clock or weather)", "default": "weather" },
+    { "id": "state", "type": "pickString", "description": "Preview state", "options": ["ok", "stale", "failed", "error", "low_battery"], "default": "ok" },
+    { "id": "baseline", "type": "promptString", "description": "Path to a saved baseline PNG (outside out\\preview)" }
+  ]
+}

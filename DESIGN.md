@@ -373,6 +373,11 @@ plus the contact sheet `out/dashboard.png`. Sample states use a fixed time (Sund
 27 December 2026, 09:41) so images are reproducible. Unit tests for `core/` run with
 `pio test -e native` (from phase 2).
 
+`.\tools\build.ps1 Run <id> [-State <state>]` renders only the selected dashboard
+and sample state (`ok` by default), preserving the full contact sheet.
+`Config-Check` uses the same native executable to validate a local JSON file through
+`core::parse_config`, without rendering or printing configuration values.
+
 ## Roadmap
 
 | Phase | Scope | Verified by | Status |

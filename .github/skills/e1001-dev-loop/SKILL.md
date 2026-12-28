@@ -18,6 +18,7 @@ port here.
 | Goal | Command | Output |
 |---|---|---|
 | Render the dashboards on Windows | `.\tools\build.ps1 Preview` | `out\preview\<id>-<state>.png`, `system-*.png`, overview `out\dashboard.png` |
+| Capture a single dashboard | `.\tools\build.ps1 Run weather -State ok` | `out\preview\weather-ok.png` without replacing the overview |
 | Build and package the device firmware | `.\tools\build.ps1 Firmware` | `out\e1001-windows.zip` |
 | Run native core unit tests | `pio test -e native` | Unity tests for config and scheduling |
 | Refresh C++ code intelligence | `.\tools\build.ps1 CompileDb` | `compile_commands.json` (ignored by Git) |

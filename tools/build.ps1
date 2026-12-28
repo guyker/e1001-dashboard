@@ -1,16 +1,74 @@
 param(
     [Parameter(Mandatory)]
-    [ValidateSet('Firmware', 'Preview', 'CompileDb')]
-    [string]$Target
+    [ValidateSet('Firmware', 'Build', 'Preview', 'Run', 'CompileDb', 'Test', 'Check', 'Config-Check', 'Diff-Preview')]
+    [string]$Target,
+    [ValidatePattern('^[a-z0-9][a-z0-9_-]*$')]
+    [string]$Dashboard,
+    [ValidateSet('ok', 'stale', 'failed', 'error', 'low_battery')]
+    [string]$State = 'ok',
+    [string]$ConfigPath,
+    [string]$Baseline
 )
 
 $ErrorActionPreference = 'Stop'
 $env:PYTHONIOENCODING = 'utf-8'
 $root = Split-Path -Parent $PSScriptRoot
+$Target = switch ($Target) {
+    Build { 'Firmware' }
+    Run { 'Preview' }
+    default { $Target }
+}
+if (($Dashboard -and $Target -notin @('Preview', 'Diff-Preview')) -or
+    ($PSBoundParameters.ContainsKey('State') -and -not $Dashboard)) {
+    throw 'Use a dashboard and optional state with Run, Preview, or Diff-Preview.'
+}
+if ($ConfigPath -and $Target -ne 'Config-Check') { throw '-ConfigPath requires Config-Check.' }
+if ($Baseline -and $Target -ne 'Diff-Preview') { throw '-Baseline requires Diff-Preview.' }
+$State = $State.ToLowerInvariant()
+if ($Dashboard) { $Dashboard = $Dashboard.ToLowerInvariant() }
+
+if ($Target -eq 'Check') {
+    & $PSCommandPath Test
+    & $PSCommandPath Firmware
+    & $PSCommandPath Preview
+    return
+}
+
+if ($Target -eq 'Diff-Preview') {
+    if (-not $Dashboard -or -not $Baseline -or -not (Test-Path -LiteralPath $Baseline -PathType Leaf)) {
+        throw 'Usage: build.ps1 Diff-Preview <dashboard> -Baseline <saved PNG> [-State <state>]'
+    }
+    $baselinePath = (Resolve-Path -LiteralPath $Baseline).Path
+    $previewDir = Join-Path $root 'out\preview'
+    $current = Join-Path $previewDir "$Dashboard-$State.png"
+    $diff = Join-Path $previewDir "$Dashboard-$State-diff.png"
+    if ($baselinePath -in @($current, $diff)) {
+        throw 'Save the baseline to a separate file before running Diff-Preview.'
+    }
+    & $PSCommandPath Preview $Dashboard -State $State
+    py -3 (Join-Path $PSScriptRoot 'preview-png.py') --diff $baselinePath $current $diff
+    if ($LASTEXITCODE -ne 0) { throw 'Preview comparison failed.' }
+    return
+}
+
 $pio = Get-Command pio -ErrorAction SilentlyContinue
 $pioPath = if ($pio) { $pio.Source } else { Join-Path $HOME '.platformio\penv\Scripts\pio.exe' }
 if (-not (Test-Path -LiteralPath $pioPath -PathType Leaf)) {
     throw 'PlatformIO Core was not found. Install PlatformIO IDE in VS Code and open this folder.'
+}
+
+if ($Target -eq 'Test') {
+    & $pioPath test -d $root -e native
+    if ($LASTEXITCODE -ne 0) { throw "Native tests failed (exit $LASTEXITCODE)." }
+    return
+}
+
+if ($Target -eq 'Config-Check') {
+    if (-not $ConfigPath) { $ConfigPath = Join-Path $root 'config\device.json' }
+    if (-not (Test-Path -LiteralPath $ConfigPath -PathType Leaf)) {
+        throw 'Config file not found. Create config\device.json from the example or pass -ConfigPath.'
+    }
+    $ConfigPath = (Resolve-Path -LiteralPath $ConfigPath).Path
 }
 
 if ($Target -eq 'CompileDb') {
@@ -25,17 +83,43 @@ $environment = if ($Target -eq 'Firmware') { 'e1001' } else { 'preview' }
 if ($LASTEXITCODE -ne 0) { throw "PlatformIO build failed for $environment (exit $LASTEXITCODE)." }
 
 $buildDir = Join-Path $root ".pio\build\$environment"
+if ($Target -eq 'Config-Check') {
+    & (Join-Path $buildDir 'program.exe') --check-config $ConfigPath
+    if ($LASTEXITCODE -ne 0) { throw 'Configuration validation failed.' }
+    return
+}
+
 $out = Join-Path $root 'out'
 New-Item -ItemType Directory -Path $out -Force | Out-Null
 
 if ($Target -eq 'Preview') {
     $previewDir = Join-Path $out 'preview'
+    $renderer = Join-Path $buildDir 'program.exe'
+    $converter = Join-Path $PSScriptRoot 'preview-png.py'
+    if ($Dashboard) {
+        $staging = Join-Path $out ('capture-' + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $staging | Out-Null
+        try {
+            & $renderer $staging $Dashboard $State
+            if ($LASTEXITCODE -ne 0) { throw "Preview renderer failed (exit $LASTEXITCODE)." }
+            py -3 $converter $staging
+            if ($LASTEXITCODE -ne 0) { throw 'PNG conversion failed. Install Pillow (py -3 -m pip install pillow).' }
+            New-Item -ItemType Directory -Path $previewDir -Force | Out-Null
+            $file = "$Dashboard-$State.png"
+            $capture = Join-Path $previewDir $file
+            Move-Item -LiteralPath (Join-Path $staging $file) -Destination $capture -Force
+            Write-Output $capture
+        } finally {
+            Remove-Item -LiteralPath $staging -Recurse -Force
+        }
+        return
+    }
     if (Test-Path -LiteralPath $previewDir) { Remove-Item -LiteralPath $previewDir -Recurse -Force }
     New-Item -ItemType Directory -Path $previewDir -Force | Out-Null
-    & (Join-Path $buildDir 'program.exe') $previewDir
+    & $renderer $previewDir
     if ($LASTEXITCODE -ne 0) { throw "Preview renderer failed (exit $LASTEXITCODE)." }
     $sheet = Join-Path $out 'dashboard.png'
-    py -3 (Join-Path $PSScriptRoot 'preview-png.py') $previewDir $sheet
+    py -3 $converter $previewDir $sheet
     if ($LASTEXITCODE -ne 0) { throw 'PNG conversion failed. Install Pillow (py -3 -m pip install pillow).' }
     return
 }

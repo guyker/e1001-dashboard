@@ -20,10 +20,23 @@ The first build fetches the pinned dependencies in [platformio.ini](platformio.i
 From the repository in PowerShell:
 
 ```powershell
-.\tools\build.ps1 Preview   # out\preview\<dashboard>-<state>.png + out\dashboard.png overview
-.\tools\build.ps1 Firmware  # out\e1001-windows.zip (+ e1001-config.bin from config\device.json)
-pio test -e native          # native config/schedule/weather unit tests
+.\tools\build.ps1 Build                          # out\e1001-windows.zip; never flashes
+.\tools\build.ps1 Run                            # all preview states + out\dashboard.png
+.\tools\build.ps1 Run weather                    # out\preview\weather-ok.png
+.\tools\build.ps1 Run clock -State failed        # out\preview\clock-failed.png
+.\tools\build.ps1 Test                           # native tests
+.\tools\build.ps1 Check                          # Test, Build and Run in sequence
+.\tools\build.ps1 Config-Check                   # validates config\device.json
+.\tools\build.ps1 Diff-Preview weather -Baseline out\weather-before.png
 ```
+
+The same actions are available in VS Code under **Tasks: Run Task** (`E1001:`).
+`Firmware`, `Preview`, and `CompileDb` still work. Preview images use deterministic
+sample data, not live weather or sensor readings. To compare pixels, save a baseline
+PNG outside `out\preview` before editing, then run `Diff-Preview` with the same
+dashboard and state. It writes `<dashboard>-<state>-diff.png` under `out\preview`.
+Use `Config-Check -ConfigPath config\device.example.json` to check the template
+instead of the local device settings.
 
 Before building firmware for a device, copy `config\device.example.json` to
 `config\device.json` (git-ignored) and set your Wi-Fi, time zone, and weather
