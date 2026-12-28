@@ -9,14 +9,14 @@ description: >-
 # Add or change an E1001 dashboard
 
 The contract is in `DESIGN.md` ("Dashboard contract") and `src/core/dashboard.hpp`. Check
-the roadmap status there: until phase 2 there is no configuration, so a dashboard is
-shown when it is in the registry; data sources (`parse`, `direct`, `local`) arrive in
-phases 4-5. Do not invent another structure for a phase that is not implemented yet;
-propose the phase.
+the roadmap status there: configuration decides which dashboards are shown; the direct
+data source (`fetch_direct`) is implemented, while `parse` (server) and `local` sensors
+arrive in later phases. Do not invent another structure for a phase that is not
+implemented yet; propose the phase.
 
 ## Enable, disable, reorder
 
-Configuration only; no code (from phase 2; before that, edit `kAll` in the registry). Edit `config/device.json` (git-ignored; never print or commit
+Configuration only; no code. Edit `config/device.json` (git-ignored; never print or commit
 its secrets) and mirror structural changes in `config/device.example.json`. The order of
 `dashboards` is the Left/Right order. Rebuild with `.\tools\build.ps1 Firmware` so the
 config image is regenerated.
@@ -37,17 +37,19 @@ config image is regenerated.
    - Choose the data source(s) ("Data sources" in `DESIGN.md`). Ask the user if unclear:
      direct suits small public APIs without OAuth; server suits OAuth, private
      credentials, merged services, or heavy processing.
-     - Direct: `direct.cpp` with `fetch_direct`, using `hal::Net` only, and the source
-       name added to `direct_sources`.
+     - Direct: portable `direct.cpp` with `fetch_direct(const char* settings_json,
+       const core::HttpTransport&, Model&)`, registered with `core::make_direct_ops`
+       and its source name; unit-test it with a mock transport (see
+       `test/test_weather_direct`).
      - Server: `parse.cpp` (portable, validates the `data` object field by field) and
        `server.schema.json` describing that object; add a unit test for `parse` with
        valid, missing-field, and wrong-type payloads, and a sample payload for
        `tools/sample-server.py`.
      - Local data only: `local`, and no network functions.
      In every path return a `FetchStatus` for every failure instead of partially filling
-     the model, and read settings from the `core::Settings` you receive, never globals.
+     the model, and read settings from the `settings_json` you receive, never globals.
    - `sample.cpp`: realistic sample models, including long text, so the preview shows
-     worst-case layouts. The device demo mode shows them too until real data exists.
+     worst-case layouts. Local dashboards without a sensor yet also show them on the device.
    - `dashboard.cpp`: `extern const core::DashboardOps kDashboard =
      core::make_ops<Model, draw, sample>("<id>", "<Title>", <16 px icon>);`
 3. In `src/dashboards/registry.cpp`, declare `dashboards::<id>::kDashboard` and add it

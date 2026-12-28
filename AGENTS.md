@@ -19,7 +19,7 @@ same pixels as the device.
 | `src/ui/` | Portable UI kit: canvas, geometry, style tokens, icons, widgets, top bar, error/charge states | `.github/instructions/ui.instructions.md` |
 | `src/core/` | Portable framework: dashboard contract (`dashboard.hpp`), registry lookup, screen composition, sample states | `DESIGN.md` Dashboard contract |
 | `src/dashboards/` | One folder per dashboard plus `registry.cpp`, the only list of dashboards | `.github/skills/e1001-add-dashboard/SKILL.md` |
-| `src/firmware.cpp` | ESP32-S3 entry point: panel driver, SPI bus, buttons (phase 1 demo loop) | `DESIGN.md`, `.github/instructions/firmware.instructions.md` |
+| `src/firmware.cpp` | ESP32-S3 entry point: panel, buttons, config load, Wi-Fi/NTP and fetch loop (stage 1, polling) | `DESIGN.md`, `.github/instructions/firmware.instructions.md` |
 | `src/preview.cpp` | Windows entry point: renders every dashboard x state as PBM | `DESIGN.md` Preview |
 | `tools/` | Build, preview, packaging, image verification | `.github/skills/e1001-dev-loop/SKILL.md` |
 | `FLASH-WINDOWS.md` | Flashing guide shipped in the firmware bundle | - |

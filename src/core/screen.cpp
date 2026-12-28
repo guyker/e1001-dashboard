@@ -39,4 +39,14 @@ void render_charge_screen(int battery_percent, ui::Frame& frame) {
     ui::draw_charge_screen(surface.canvas(), battery_percent);
 }
 
+void render_setup_screen(const char* detail, ui::Frame& frame) {
+    ui::Surface surface(frame);
+    const ui::Canvas screen = surface.canvas();
+    constexpr int kMargin = ui::style::kMargin;
+    const ui::Canvas content = screen.sub(ui::Rect{kMargin, kMargin, ui::kScreenWidth - 2 * kMargin,
+                                                   ui::kScreenHeight - 2 * kMargin});
+    ui::draw_error_panel(content, "Device setup needed", detail,
+                         "Fix config/device.json, rebuild the firmware bundle and flash e1001-config.bin.");
+}
+
 }  // namespace core

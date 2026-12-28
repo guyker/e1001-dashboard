@@ -24,11 +24,11 @@ struct Mock {
     bool timeout = false;
     std::uint32_t clock = std::numeric_limits<std::uint32_t>::max() - 100;
 
-    WeatherTransport transport() {
+    core::HttpTransport transport() {
         return {this, [](void* ctx) { return static_cast<Mock*>(ctx)->clock; }, get};
     }
 
-    static WeatherStatus get(void* ctx, const char* url, unsigned timeout_ms, char* body,
+    static core::HttpResult get(void* ctx, const char* url, unsigned timeout_ms, char* body,
                              std::size_t capacity, std::size_t& size) {
         auto& mock = *static_cast<Mock*>(ctx);
         mock.requests.emplace_back(url);
@@ -38,7 +38,7 @@ struct Mock {
         const bool daily = std::strcmp(mock.group, "daily") == 0;
         const auto marker = std::string("&") + mock.group + "=";
         const auto pos = mock.requests.back().find(marker);
-        if (pos == std::string::npos) return WeatherStatus::http_error;
+        if (pos == std::string::npos) return core::HttpResult::failed;
         auto fields = mock.requests.back().substr(pos + marker.size());
         JsonDocument json;
         auto block = json[mock.group].to<JsonObject>();
@@ -71,13 +71,13 @@ struct Mock {
             }
         }
         size = measureJson(json);
-        if (size > capacity) return WeatherStatus::response_too_large;
+        if (size > capacity) return core::HttpResult::too_large;
         serializeJson(json, body, capacity);
-        return WeatherStatus::ok;
+        return core::HttpResult::ok;
     }
 };
 
-constexpr WeatherSettings kLocation{32.175, 34.90694, false};
+constexpr WeatherSettings kLocation{32.175, 34.90694, false, {}};
 
 void current_preserves_null_and_translates_code() {
     Mock mock{"current", 1};
@@ -105,6 +105,13 @@ void daily_range_and_units_come_from_the_caller() {
     WeatherSettings settings{};
     TEST_ASSERT_EQUAL_INT(WeatherStatus::ok,
                           parse_weather_settings(R"({"lat":32,"lon":34,"units":"imperial"})", settings));
+    TEST_ASSERT_EQUAL_STRING("", settings.name);
+    WeatherSettings named{};
+    TEST_ASSERT_EQUAL_INT(WeatherStatus::ok,
+                          parse_weather_settings(R"({"lat":32,"lon":34,"name":"Kfar Saba"})", named));
+    TEST_ASSERT_EQUAL_STRING("Kfar Saba", named.name);
+    TEST_ASSERT_EQUAL_INT(WeatherStatus::bad_settings,
+                          parse_weather_settings(R"({"lat":32,"lon":34,"name":"A name that is far too long"})", named));
     TEST_ASSERT_EQUAL_INT(WeatherStatus::bad_settings,
                           parse_weather_settings(R"({"lat":91,"lon":34})", settings));
     WeatherTime times[2];

@@ -4,7 +4,9 @@
 
 namespace dashboards::weather {
 
-extern const core::DashboardOps kDashboard = core::make_ops<Model, draw, sample>(
-    "weather", "Weather", ui::icon::make(ui::icon::Set::weather, ui::icon::code::kPartlyCloudy, 2));
+extern const core::DashboardOps kDashboard =
+    core::make_direct_ops<Model, draw, sample, fetch_direct>(
+        "weather", "Weather",
+        ui::icon::make(ui::icon::Set::weather, ui::icon::code::kPartlyCloudy, 2), "open-meteo");
 
 }  // namespace dashboards::weather

@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <type_traits>
 
+#include "core/http.hpp"
 #include "ui/canvas.hpp"
 #include "ui/view_context.hpp"
 
@@ -12,7 +13,9 @@ namespace core {
 
 constexpr std::size_t kMaxModelBytes = 4096;
 
-enum class FetchStatus : std::uint8_t { ok, no_network, timeout, http_error, parse_error, bad_settings };
+enum class FetchStatus : std::uint8_t {
+    ok, no_network, timeout, http_error, parse_error, bad_settings, no_time
+};
 
 // Short user-facing reason, e.g. "Timed out".
 const char* to_text(FetchStatus status);
@@ -23,14 +26,18 @@ struct DashboardInfo {
     ui::Icon icon;      // 16 px icon shown in the top bar
     std::size_t model_size;
     std::uint16_t schema_version;
+    const char* direct_source;  // `settings.source` served by fetch_direct, or nullptr
 };
 
 // Function table so the framework can treat every dashboard alike without virtual dispatch
-// or heap. Data-source functions (fetch_direct, parse, local) arrive in phases 4 and 5.
+// or heap. The server source (`parse`) and local sensors arrive in later phases.
 struct DashboardOps {
     DashboardInfo info;
     void (*draw)(const void* model, const ui::Canvas& content, const ui::ViewContext& context);
     void (*sample)(void* model);  // realistic sample data for the preview and demo mode
+    // Fetches from a public API. Writes `model` only when it returns ok, so a failure keeps
+    // the last good data. nullptr for dashboards without a direct source.
+    FetchStatus (*fetch_direct)(const char* settings_json, const HttpTransport& http, void* model);
 };
 
 // Builds the function table for one dashboard from its typed functions, and checks the
@@ -42,12 +49,26 @@ DashboardOps make_ops(const char* id, const char* title, ui::Icon icon) {
                   "Model must be trivially copyable: fixed-size fields only, no pointers");
     static_assert(sizeof(Model) <= kMaxModelBytes, "Model must fit kMaxModelBytes");
     return DashboardOps{
-        {id, title, icon, sizeof(Model), Model::kSchemaVersion},
+        {id, title, icon, sizeof(Model), Model::kSchemaVersion, nullptr},
         [](const void* model, const ui::Canvas& content, const ui::ViewContext& context) {
             Draw(*static_cast<const Model*>(model), content, context);
         },
         [](void* model) { Sample(*static_cast<Model*>(model)); },
+        nullptr,
     };
+}
+
+// Like make_ops, for a dashboard that fetches from the public API named `source`.
+template <typename Model, void (*Draw)(const Model&, const ui::Canvas&, const ui::ViewContext&),
+          void (*Sample)(Model&),
+          FetchStatus (*Fetch)(const char*, const HttpTransport&, Model&)>
+DashboardOps make_direct_ops(const char* id, const char* title, ui::Icon icon, const char* source) {
+    DashboardOps ops = make_ops<Model, Draw, Sample>(id, title, icon);
+    ops.info.direct_source = source;
+    ops.fetch_direct = [](const char* settings, const HttpTransport& http, void* model) {
+        return Fetch(settings, http, *static_cast<Model*>(model));
+    };
+    return ops;
 }
 
 }  // namespace core

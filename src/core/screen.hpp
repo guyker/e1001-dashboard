@@ -29,4 +29,8 @@ void render_dashboard(const DashboardOps& dashboard, const void* model, const Sc
 // Whole-screen "please charge" page.
 void render_charge_screen(int battery_percent, ui::Frame& frame);
 
+// Whole-screen page shown when /device.json is missing or invalid. `detail` names the
+// problem, e.g. "$.wifi.ssid: is required".
+void render_setup_screen(const char* detail, ui::Frame& frame);
+
 }  // namespace core

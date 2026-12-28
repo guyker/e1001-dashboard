@@ -14,8 +14,13 @@ namespace {
 
 #include "open_meteo_fields.inc"
 
+static_assert(std::size(kCurrentFields) == kCurrentFieldCount, "current field catalog changed");
+static_assert(std::size(kDailyFields) == kDailyFieldCount, "daily field catalog changed");
+static_assert(std::size(kHourlyFields) == kHourlyFieldCount, "hourly field catalog changed");
+
 constexpr unsigned kRequestTimeoutMs = 15000;
 constexpr std::size_t kHourlyBatchSize = 24;
+constexpr std::size_t kSettingsScratchBytes = 6144;
 constexpr char kEndpoint[] = "https://api.open-meteo.com/v1/forecast";
 
 // ArduinoJson's temporary allocations come from the caller's reusable scratch space.
@@ -166,25 +171,34 @@ const char* field_name(ForecastGroup group, std::size_t index) {
     return nullptr;
 }
 
+std::size_t field_index(ForecastGroup group, const char* name) {
+    const std::size_t count = field_count(group);
+    for (std::size_t i = 0; i < count; ++i) {
+        if (std::strcmp(field_name(group, i), name) == 0) {
+            return i;
+        }
+    }
+    return count;
+}
+
+const char* weather_description(int code) {
+#include "weather_descriptions.inc"
+}
+
 const char* weather_description(float value) {
     if (!std::isfinite(value) || value < 0 || value > 99 || std::trunc(value) != value) {
         return "Unknown conditions";
     }
-    const auto code = static_cast<int>(value);
-#include "weather_descriptions.inc"
+    return weather_description(static_cast<int>(value));
 }
 
 const char* WeatherReport::description(std::size_t row) const {
-    if (row >= rows) {
+    const auto count = field_count(group);
+    const auto index = field_index(group, "weather_code");
+    if (row >= rows || index == count) {
         return nullptr;
     }
-    const auto count = field_count(group);
-    for (std::size_t i = 0; i < count; ++i) {
-        if (std::strcmp(field_name(group, i), "weather_code") == 0) {
-            return weather_description(values[row * count + i]);
-        }
-    }
-    return nullptr;
+    return weather_description(values[row * count + index]);
 }
 
 const char* weather_status_text(WeatherStatus status) {
@@ -203,7 +217,11 @@ const char* weather_status_text(WeatherStatus status) {
 }
 
 WeatherStatus parse_weather_settings(const char* json, WeatherSettings& out) {
-    JsonDocument doc;
+    // Settings are parsed on every fetch. ArduinoJson reserves a whole slot pool up front, too
+    // much for the loop-task stack, so the (single-threaded) parse uses static scratch.
+    alignas(std::max_align_t) static unsigned char scratch[kSettingsScratchBytes];
+    ScratchAllocator allocator(scratch, sizeof(scratch));
+    JsonDocument doc(&allocator);
     if (json == nullptr || std::strlen(json) >= core::kMaxDashboardSettingsJsonBytes ||
         deserializeJson(doc, json) || !doc.is<JsonObject>() || !doc["lat"].is<double>() ||
         !doc["lon"].is<double>()) {
@@ -213,10 +231,17 @@ WeatherStatus parse_weather_settings(const char* json, WeatherSettings& out) {
     if (units == nullptr || (std::strcmp(units, "metric") != 0 && std::strcmp(units, "imperial") != 0)) {
         return WeatherStatus::bad_settings;
     }
-    const WeatherSettings result{doc["lat"].as<double>(), doc["lon"].as<double>(),
-                                 std::strcmp(units, "imperial") == 0};
+    WeatherSettings result{doc["lat"].as<double>(), doc["lon"].as<double>(),
+                           std::strcmp(units, "imperial") == 0, {}};
     if (!valid_coordinates(result)) {
         return WeatherStatus::bad_settings;
+    }
+    if (doc["name"].is<JsonVariant>()) {
+        const char* name = doc["name"].as<const char*>();
+        if (name == nullptr || name[0] == '\0' || std::strlen(name) >= sizeof(result.name)) {
+            return WeatherStatus::bad_settings;
+        }
+        std::memcpy(result.name, name, std::strlen(name) + 1);
     }
     out = result;
     return WeatherStatus::ok;
@@ -290,10 +315,14 @@ WeatherStatus OpenMeteo::fetch(ForecastGroup group, const WeatherSettings& setti
             return WeatherStatus::timeout;
         }
         std::size_t body_size = 0;
-        const auto status = transport_.get(transport_.context, url, kRequestTimeoutMs - elapsed,
+        const auto result = transport_.get(transport_.context, url, kRequestTimeoutMs - elapsed,
                                            body_, sizeof(body_), body_size);
-        if (status != WeatherStatus::ok) {
-            return status;
+        switch (result) {
+            case core::HttpResult::ok: break;
+            case core::HttpResult::no_network: return WeatherStatus::no_network;
+            case core::HttpResult::timeout: return WeatherStatus::timeout;
+            case core::HttpResult::too_large: return WeatherStatus::response_too_large;
+            case core::HttpResult::failed: return WeatherStatus::http_error;
         }
         if (transport_.now_ms(transport_.context) - started >= kRequestTimeoutMs) {
             return WeatherStatus::timeout;

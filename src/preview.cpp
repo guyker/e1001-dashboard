@@ -92,6 +92,10 @@ int main(int argc, char* argv[]) {
     if (!write_pbm(out + "system-charge.pbm", frame)) {
         return 1;
     }
+    core::render_setup_screen("$.wifi.ssid: is required", frame);
+    if (!write_pbm(out + "system-setup.pbm", frame)) {
+        return 1;
+    }
     render_icon_sheet(frame);
     return write_pbm(out + "system-icons.pbm", frame) ? 0 : 1;
 }

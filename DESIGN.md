@@ -1,9 +1,10 @@
 # Design
 
-Status: **target design, approved; phase 1 and portable phase-2 core implemented** (structure,
-dashboard contract, registry, UI kit, top bar, preview, config parser/model and scheduler).
-The firmware still uses the phase-1 demo: loading configuration from LittleFS and applying it
-in the wake cycle are not implemented.
+Status: **target design, approved; phase 1, portable phase-2 core, and the stage-1 live weather
+firmware implemented** (structure, dashboard contract, registry, UI kit, top bar, preview, config
+parser/model and scheduler, LittleFS config loading, Wi-Fi/NTP, direct Open-Meteo weather).
+The firmware polls buttons while awake; the deep-sleep wake cycle, cache, and battery are not
+implemented.
 "Current code" at the end describes what runs today; the roadmap lists what is next.
 Update each section's status as phases land.
 
@@ -34,9 +35,9 @@ src/
   dashboards/
     registry.cpp     the one list of compiled-in dashboards
     clock/           model.hpp  view.cpp  sample.cpp  dashboard.cpp  (local data only)
-    weather/         model.hpp  view.cpp  sample.cpp  dashboard.cpp
-                     later: parse.cpp  direct.cpp  server.schema.json
-  firmware.cpp       device entry point (phase 1: demo loop; phase 3: -> app::run())
+    weather/         model.hpp  view.cpp  sample.cpp  dashboard.cpp  direct.cpp
+                     open_meteo.*   later: parse.cpp  server.schema.json
+  firmware.cpp       device entry point (stage 1: polling loop; phase 3: -> app::run())
   preview.cpp        Windows entry point -> renders every dashboard x state
 test/                Unity tests for core/ and each dashboard's parse.cpp (native)
 config/
@@ -50,9 +51,10 @@ tools/
 
 Build environments: `e1001` compiles everything except `preview.cpp`; `preview` compiles
 everything except `firmware.cpp`, `app/`, and `hal/`. `-I src` is set for both, so includes
-are rooted at `src/` (`#include "ui/canvas.hpp"`). `core/`, `ui/`, and dashboards (except
-`direct.cpp`) compile in both, so they include no Arduino, ESP-IDF, or network headers
-(`hal::Net` is only forward-declared there; ArduinoJson is portable and allowed).
+are rooted at `src/` (`#include "ui/canvas.hpp"`). `core/`, `ui/`, and dashboards
+compile in both, so they include no Arduino, ESP-IDF, or network headers; network access goes
+through the portable `core::HttpTransport` (`core/http.hpp`), which `hal/https` implements
+on the device and tests mock (ArduinoJson is portable and allowed).
 
 ## Dashboard contract
 
@@ -63,16 +65,17 @@ Each dashboard is a folder with these parts and a namespace of its own:
 | `model.hpp` | both | `struct Model`: fixed-size, trivially copyable data shown on screen (no pointers, no `String`), plus `kSchemaVersion`; declares the dashboard's functions |
 | `view.cpp` | both | `draw(const Model&, const ui::Canvas&, const ui::ViewContext&)`; pure drawing with `ui/` widgets |
 | `sample.cpp` | both | `sample(Model&)`: realistic sample values, used by the preview and the device demo mode |
-| `dashboard.cpp` | both | `extern const core::DashboardOps kDashboard = core::make_ops<Model, draw, sample>(id, title, icon)` |
+| `dashboard.cpp` | both | `extern const core::DashboardOps kDashboard = core::make_ops<Model, draw, sample>(id, title, icon)`, or `make_direct_ops<Model, draw, sample, fetch_direct>(id, title, icon, source)` |
 | `parse.cpp` | both | (phase 4/5) `parse(JsonObjectConst data, Model& out) -> FetchStatus`: validates and maps the dashboard's own JSON payload; used for the server source and unit-tested on Windows. Omit for local-only dashboards |
-| `direct.cpp` | device | (phase 5) `fetch_direct(const core::Settings&, hal::Net&, Model& out) -> FetchStatus`: calls a public API directly and maps it into the model. Omit if the dashboard is server-only or local |
+| `direct.cpp` | both | `fetch_direct(const char* settings_json, const core::HttpTransport&, Model& out) -> FetchStatus`: calls a public API directly and maps it into the model, writing `out` only on success; unit-tested with a mock transport. Omit if the dashboard is server-only or local |
 | `server.schema.json` | docs | (phase 5) JSON Schema of the `data` object a server must return; required when `parse.cpp` exists |
 
 The registry adapts each folder to one interface (`src/core/dashboard.hpp`):
 
 ```cpp
 namespace core {
-enum class FetchStatus : uint8_t { ok, no_network, timeout, http_error, parse_error, bad_settings };
+enum class FetchStatus : uint8_t {
+  ok, no_network, timeout, http_error, parse_error, bad_settings, no_time };
 
 struct DashboardInfo {
   const char* id;        // stable key used in config, cache files, and server URLs, e.g. "weather"
@@ -80,15 +83,16 @@ struct DashboardInfo {
   ui::Icon icon;         // 16 px Open Iconic glyph for the top bar
   size_t model_size;     // <= kMaxModelBytes (4 KiB), checked at compile time by make_ops
   uint16_t schema_version;
-  // phase 5: const char* const* direct_sources;  names accepted in settings.source
+  const char* direct_source;  // settings.source served by fetch_direct, e.g. "open-meteo"
 };
 
 struct DashboardOps {    // function table; no virtual dispatch or heap needed
   DashboardInfo info;
   void (*draw)(const void* model, const ui::Canvas&, const ui::ViewContext&);
   void (*sample)(void* model);
-  // phase 4/5, nullptr when unsupported:
-  // FetchStatus (*fetch_direct)(const Settings&, hal::Net&, void* model);  device only
+  // nullptr when unsupported; writes the model only on ok:
+  FetchStatus (*fetch_direct)(const char* settings_json, const HttpTransport&, void* model);
+  // phase 4/5:
   // FetchStatus (*parse)(JsonObjectConst data, void* model);
   // FetchStatus (*local)(const ViewContext&, void* model);                 e.g. clock sensor
 };
@@ -125,9 +129,10 @@ The weather client exposes three independent methods: `fetch_current` (15
 fields), `fetch_daily` (22 fields, 1–16 days), and `fetch_hourly` (355 fields,
 1–24 hours). The field lists are pinned to the published Forecast API OpenAPI
 specification in `src/dashboards/weather/open_meteo_fields.inc`. Configuration
-comes from the weather dashboard's `settings`: `lat`, `lon`, and `units`
-(`metric`: °C, km/h, mm; `imperial`: °F, mph, inches). The forecast uses the
-location's local time (`timezone=auto`).
+comes from the weather dashboard's `settings`: `lat`, `lon`, `units`
+(`metric`: °C, km/h, mm; `imperial`: °F, mph, inches), and an optional display `name`
+(at most 23 bytes; Open-Meteo returns no place name, so coordinates are shown without
+it). The forecast uses the location's local time (`timezone=auto`).
 
 Hourly results are requested in groups of up to 24 fields and merged only if all
 timestamps match. The first response fixes the time window for subsequent
@@ -139,10 +144,24 @@ is exposed as text by `WeatherReport::description(row)` using the build-time map
 `config/weather_code_descriptions.json`; a daily code summarizes the most
 severe condition that day, not the current condition.
 
-The ESP32 transport verifies TLS with the certificate bundle. It requires an
-existing Wi-Fi connection and a synchronized UTC clock. The firmware demo does
-not call it yet: boot-time config loading, Wi-Fi/time setup, refresh scheduling,
-caching, and wiring this report into the weather view are separate work.
+The ESP32 transport (`hal/https`) verifies TLS with the certificate bundle. It
+requires an existing Wi-Fi connection and a synchronized UTC clock, which the
+firmware establishes before each fetch.
+
+The weather page (`weather/direct.cpp`) calls `fetch_current` and `fetch_daily(5)`
+and maps them into its `Model`: values are rounded, conditions are stored as WMO
+codes and drawn with their description text (main card and each forecast day),
+today's high/low, rain chance, and sunrise/sunset come from the first daily row,
+and a missing rain chance is shown as `--`. Equal sunrise and sunset times (polar day or
+night) are shown as `--:--`. A missing required value (temperatures,
+code, humidity, wind, day/night, sunrise/sunset) fails with `parse_error` and keeps
+the previous data. Hourly data is not shown yet.
+
+The client and mapping use static or caller-supplied buffers. The ESP-IDF Wi-Fi, TLS,
+and `esp_http_client` stacks allocate internally during a connection; that SDK heap use is
+accepted, and the transport closes and frees its client after every request. The transport
+reads the body with `esp_http_client_read`, so the request deadline and body cap are
+enforced even when a server sends slowly.
 
 Each dashboard chooses its source in its own `settings.source` (hybrid, per dashboard):
 
@@ -222,7 +241,7 @@ replaces the stored copy on the next boot (later phase).
     { "id": "clock", "enabled": true },
     { "id": "weather", "enabled": true,
       "schedule": [ { "from": "06:00", "to": "22:00", "every": 30 } ],
-      "settings": { "source": "open-meteo", "lat": 32.08, "lon": 34.78, "units": "metric" },
+      "settings": { "source": "open-meteo", "name": "Tel Aviv-Yafo", "lat": 32.08, "lon": 34.78, "units": "metric" },
       "_settings_via_server": { "source": "server", "query": { "calendar": "family" } } }
   ]
 }
@@ -249,8 +268,11 @@ replaces the stored copy on the next boot (later phase).
   requires the top-level server object when its dashboard is enabled. Per-dashboard provider
   capability validation remains pending until the dashboard contract declares supported
   sources; Phase 2 cannot identify an unsupported direct provider yet.
-- Validation is implemented as portable source code only. LittleFS reading, invocation from
-  firmware boot, and the setup screen for a rejected config remain later integration work.
+- Validation is portable source code. The firmware reads `/device.json` at boot
+  (`hal/config_store`, never formatting the partition) and shows a full-screen
+  **Device setup needed** page naming the path and reason when it is missing or invalid.
+  `tools/build.ps1 Firmware` builds `e1001-config.bin` from `config/device.json` when it
+  exists (otherwise it warns and omits the image).
 - Secrets live only in `config/device.json` and the generated image, never in tracked files.
 
 ## Schedule
@@ -344,8 +366,8 @@ The `preview` environment compiles everything except the device-only code and ru
 
 - `<id>-<state>.png` for every registered dashboard and each `core::SampleState`:
   `ok`, `stale`, `failed` (cached data, last fetch failed), `error` (no data), `low_battery`;
-- `system-charge.png` (critical battery) and `system-icons.png` (every named icon in
-  `ui::icon::kCatalog` with its set and code);
+- `system-charge.png` (critical battery), `system-setup.png` (rejected configuration), and
+  `system-icons.png` (every named icon in `ui::icon::kCatalog` with its set and code);
 
 plus the contact sheet `out/dashboard.png`. Sample states use a fixed time (Sunday
 27 December 2026, 09:41) so images are reproducible. Unit tests for `core/` run with
@@ -356,10 +378,10 @@ plus the contact sheet `out/dashboard.png`. Sample states use a fixed time (Sund
 | Phase | Scope | Verified by | Status |
 |---|---|---|---|
 | 1 | Folder structure, dashboard contract, registry, top bar, UI kit, preview of all states; clock and weather views with sample data | Preview PNGs, firmware build | Done |
-| 2 | Portable configuration model/parser, schedule validation/calculation, native Unity tests | `pio test -e native`, Preview and Firmware builds | Core implemented; LittleFS/wake-cycle use pending |
+| 2 | Portable configuration model/parser, schedule validation/calculation, native Unity tests | `pio test -e native`, Preview and Firmware builds | Done; config is loaded from LittleFS at boot |
 | 3 | Wake cycle, buttons, deep sleep, RTC state, partial refresh, battery | Device | |
-| 4 | Wi-Fi, time sync, HTTP wrapper, cache, config image in the ZIP, generic server fetcher and envelope check | Unit tests + device | |
-| 5 | Clock and weather data sources; weather supports both `open-meteo` (direct, no API key) and `server`; clock reads the SHT4x; `tools/sample-server.py` | Unit tests, preview, device against both sources | |
+| 4 | Wi-Fi, time sync, HTTP wrapper, cache, config image in the ZIP, generic server fetcher and envelope check | Unit tests + device | Wi-Fi, NTP, HTTPS transport, config image done (not yet tested on the device); cache and server fetcher pending |
+| 5 | Clock and weather data sources; weather supports both `open-meteo` (direct, no API key) and `server`; clock reads the SHT4x; `tools/sample-server.py` | Unit tests, preview, device against both sources | Weather `open-meteo` done (unit-tested; not yet tested on the device); server source and SHT4x pending |
 | Later | Status page, microSD config import, OTA, buzzer/LED feedback | Device | |
 
 ArduinoJson 7 (MIT) is approved for phase 2 (configuration and API parsing); pin it in
@@ -374,7 +396,7 @@ core::render_dashboard(ops, model, ScreenState, frame)
   ui::Surface -> ui::draw_top_bar + ops.draw(content canvas) or ui::draw_error_panel
                                         |
 src/firmware.cpp (ESP32-S3)                    src/preview.cpp (Windows)
-  demo: sample data, Left/Right/Refresh          every dashboard x SampleState
+  stage 1: config, Wi-Fi/NTP, live data          every dashboard x SampleState
   writes frame to UC8179, full refresh           writes PBM -> tools/preview-png.py
 ```
 
@@ -384,12 +406,21 @@ src/firmware.cpp (ESP32-S3)                    src/preview.cpp (Windows)
 - **Frame contract.** `ui::Frame` is row-major, 100 bytes per row, MSB first, and
   `1 = black` (PBM convention). The UC8179 expects `0 = black`, so the firmware sends it
   inverted. Both hosts read this one buffer; never draw separately per host.
-- **Firmware demo (phase 1).** Deselect the microSD card (it shares the SPI bus), set the
-  three buttons as inputs with pull-ups, initialise the panel on HSPI, and show the first
-  registered dashboard with its sample data and the `ok` sample state. Polling while
-  awake: Left/Right (GPIO5/GPIO4) switch dashboards, Refresh (GPIO3) redraws; each draw is
-  a full refresh followed by `hibernate()` (GxEPD2 resets the panel on the next write).
-  No sleep, Wi-Fi, clock, or sensors yet.
+- **Firmware (stage 1).** Deselect the microSD card (it shares the SPI bus), set the
+  three buttons as inputs with pull-ups, initialise the panel on HSPI, and load
+  `/device.json` (setup screen on failure). Pages follow the enabled order, each with its
+  own model buffer and `core::PageStatus`. A page is drawn at once (cached data or a
+  waiting panel); if it is due (`core::fetch_due`: never attempted, or a scheduled tick
+  passed since the last attempt) the firmware connects Wi-Fi (15 s), syncs NTP (10 s),
+  calls `fetch_direct`, switches Wi-Fi off, and redraws. Refresh fetches now; while awake
+  the current page is re-checked every second. The top bar shows real freshness
+  (`core::freshness`), update time, and the last Wi-Fi result; battery is hidden. Local
+  pages (clock) only need Wi-Fi to set the clock, and show their error panel until the time
+  is valid; while it is invalid, retries use a fixed one-minute interval instead of the
+  schedule. The clock's indoor sensor values are still sample data. Buttons are polled, so
+  presses during a fetch (up to about 40 s) are missed. Each draw is a full refresh
+  followed by `hibernate()`. No deep sleep, cache, or battery yet; data is lost on reset.
 - **Build outputs.** A merged image (bootloader 0x0, partition table 0x8000, OTA data
   0xE000, app 0x10000) using the 32 MB `default_32MB.csv` layout, checked by
-  `tools/verify-image.py` before packaging.
+  `tools/verify-image.py` before packaging, plus `e1001-config.bin` (LittleFS, 0x1910000)
+  when `config/device.json` exists.

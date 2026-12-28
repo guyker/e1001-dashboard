@@ -2,11 +2,11 @@
 
 Custom Arduino C++ firmware for the Seeed reTerminal E1001: several dashboards
 (clock, weather, ...) with a shared top bar, switched with the Left and Right
-buttons. Current state (phases 1 and 2 of [DESIGN.md](DESIGN.md)): the dashboards show
-sample data; Left/Right switch pages and Refresh redraws while the device stays
-awake. The portable config parser and schedule calculator are implemented and tested,
-but firmware does not yet load configuration or use schedules. Wi-Fi and deep sleep
-come in later phases.
+buttons. Current state (see [DESIGN.md](DESIGN.md)): the firmware loads
+`config/device.json` from its LittleFS image, connects to Wi-Fi, sets the clock by NTP,
+and shows live Open-Meteo weather on its schedule; Left/Right switch pages and Refresh
+fetches now while the device stays awake. Deep sleep, caching, battery, the clock's
+sensor, and the server data source come in later phases.
 
 AI assistants: start with [AGENTS.md](AGENTS.md); the design is in [DESIGN.md](DESIGN.md).
 
@@ -21,9 +21,13 @@ From the repository in PowerShell:
 
 ```powershell
 .\tools\build.ps1 Preview   # out\preview\<dashboard>-<state>.png + out\dashboard.png overview
-.\tools\build.ps1 Firmware  # out\e1001-windows.zip
-pio test -e native          # native config/schedule unit tests
+.\tools\build.ps1 Firmware  # out\e1001-windows.zip (+ e1001-config.bin from config\device.json)
+pio test -e native          # native config/schedule/weather unit tests
 ```
+
+Before building firmware for a device, copy `config\device.example.json` to
+`config\device.json` (git-ignored) and set your Wi-Fi, time zone, and weather
+location. The bundle's `e1001-config.bin` contains the Wi-Fi password.
 
 You can also use **PlatformIO: Build** for the `e1001` environment to compile
 without producing the handoff ZIP. The `preview` environment builds a Windows
