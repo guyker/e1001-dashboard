@@ -30,6 +30,26 @@ struct DisplayConfig {
     std::uint16_t full_refresh_every = 0;
 };
 
+struct PowerConfig {
+    bool deep_sleep = false;
+    std::uint16_t idle_check_minutes = 0;
+};
+
+enum class WritePolicy : std::uint8_t { always, interval, off };
+
+struct PersistPolicyConfig {
+    WritePolicy policy = WritePolicy::interval;
+    std::uint16_t interval_minutes = 60;
+};
+
+enum class WriteFailurePolicy : std::uint8_t { warn_and_sleep, warn_and_stay_awake };
+
+struct CacheConfig {
+    PersistPolicyConfig dashboards{};
+    PersistPolicyConfig selected_page{};
+    WriteFailurePolicy write_failure = WriteFailurePolicy::warn_and_sleep;
+};
+
 struct ServerConfig {
     bool present = false;
     bool has_token = false;
@@ -46,6 +66,8 @@ struct DashboardConfig {
     bool has_source = false;
     char source[33]{};
     Schedule schedule{};
+    Schedule display_schedule{};
+    std::uint16_t stale_after_minutes = 0;
     // Compact JSON keeps settings for future direct and server sources without heap-owned
     // strings or a schema that would discard dashboard-specific values.
     char settings_json[kMaxDashboardSettingsJsonBytes]{};
@@ -56,7 +78,10 @@ struct DeviceConfig {
     TimeConfig time{};
     bool has_default_schedule = false;
     Schedule default_schedule{};
+    bool retry_failed_fetches = false;
     DisplayConfig display{};
+    PowerConfig power{};
+    CacheConfig cache{};
     ServerConfig server{};
     DashboardConfig dashboards[kMaxConfiguredDashboards]{};
     std::size_t dashboard_count = 0;

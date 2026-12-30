@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <new>
+#include <optional>
 #include <type_traits>
 
 #include "core/http.hpp"
@@ -29,7 +30,6 @@ struct DashboardInfo {
     std::size_t model_size;
     std::uint16_t schema_version;
     const char* direct_source;  // `settings.source` served by fetch_direct, or nullptr
-    bool redraw_each_minute = false;
 };
 
 // Function table so the framework can treat every dashboard alike without virtual dispatch
@@ -45,6 +45,8 @@ struct DashboardOps {
     // Applies a fresh on-board SHT4x reading. nullptr when the dashboard does not use it.
     // Implementations should preserve the model if the reading is invalid.
     FetchStatus (*update_sht4x)(const sht4x::Reading& reading, void* model);
+    // Projects a last-good reading from a drawable model, including a restored cache.
+    std::optional<sht4x::Reading> (*cached_sht4x)(const void* model);
 };
 
 // Builds the function table for one dashboard from its typed functions, and checks the
@@ -65,6 +67,7 @@ DashboardOps make_ops(const char* id, const char* title, ui::Icon icon) {
         [](void* model) { Sample(*static_cast<Model*>(model)); },
         nullptr,
         nullptr,
+        nullptr,
     };
 }
 
@@ -83,14 +86,14 @@ DashboardOps make_direct_ops(const char* id, const char* title, ui::Icon icon, c
 
 template <typename Model, void (*Draw)(const Model&, const ui::Canvas&, const ui::ViewContext&),
           void (*Sample)(Model&),
-          FetchStatus (*Update)(const sht4x::Reading&, Model&)>
-DashboardOps make_sht4x_ops(const char* id, const char* title, ui::Icon icon,
-                           bool redraw_each_minute = false) {
+          FetchStatus (*Update)(const sht4x::Reading&, Model&),
+          std::optional<sht4x::Reading> (*Read)(const Model&)>
+DashboardOps make_sht4x_ops(const char* id, const char* title, ui::Icon icon) {
     DashboardOps ops = make_ops<Model, Draw, Sample>(id, title, icon);
-    ops.info.redraw_each_minute = redraw_each_minute;
     ops.update_sht4x = [](const sht4x::Reading& reading, void* model) {
         return Update(reading, *static_cast<Model*>(model));
     };
+    ops.cached_sht4x = [](const void* model) { return Read(*static_cast<const Model*>(model)); };
     return ops;
 }
 

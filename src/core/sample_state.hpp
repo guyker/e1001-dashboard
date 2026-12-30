@@ -19,7 +19,8 @@ const char* to_name(SampleState state);  // "ok", "stale", ... (used in preview 
 // The fixed "now" used by sample data: Sunday 27 December 2026, 09:41.
 ui::LocalTime sample_now();
 
-ScreenState make_sample_state(SampleState state, int page_index, int page_count);
+ScreenState make_sample_state(SampleState state, int page_index, int page_count,
+                              const DashboardOps& dashboard, const void* model);
 
 // True when the sample state has no model to draw (the error panel is shown instead).
 bool sample_has_model(SampleState state);

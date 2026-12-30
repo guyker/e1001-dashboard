@@ -3,6 +3,10 @@
 #include <cstddef>
 #include <cstdint>
 
+namespace core {
+struct DeviceSnapshot;
+}
+
 namespace ui {
 
 // Local wall-clock time as shown on screen. Produced by the app (device clock) or by
@@ -18,7 +22,7 @@ struct LocalTime {
 
 // What a dashboard view may know about its surroundings besides its own model.
 struct ViewContext {
-    LocalTime now;
+    const core::DeviceSnapshot& device;
 };
 
 const char* weekday_short(std::uint8_t weekday);  // "Sun"

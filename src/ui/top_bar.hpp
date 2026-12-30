@@ -1,7 +1,9 @@
 #pragma once
 
+#include <cstdint>
+#include <optional>
+
 #include "ui/canvas.hpp"
-#include "ui/view_context.hpp"
 
 namespace ui {
 
@@ -12,19 +14,20 @@ enum class Freshness : std::uint8_t {
     none,     // nothing to show yet
 };
 
-enum class WifiState : std::uint8_t { unknown, connected, failed };
-
 struct TopBarModel {
     const char* title;
     Icon icon;
     int page_index;
     int page_count;
-    Freshness freshness;
-    bool has_update_time;
-    LocalTime updated;
-    WifiState wifi;
+    std::optional<Freshness> freshness;
+    bool has_data;
+    std::optional<std::int64_t> data_age_seconds;
+    bool wifi_last_failed;
     int battery_percent;  // < 0 when unknown
     bool battery_low;
+    bool storage_warning;
+    bool rtc_warning;
+    unsigned unread_alerts;
 };
 
 // Shared 48 px bar at the top of every dashboard. Only the framework calls this.

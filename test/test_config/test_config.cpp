@@ -47,9 +47,17 @@ void test_config_parsesTemplatePreservesSettingsAndConfiguredOrder() {
     TEST_ASSERT_EQUAL_STRING("UTC0", config.time.timezone);
     TEST_ASSERT_TRUE(config.display.present);
     TEST_ASSERT_EQUAL_UINT16(10, config.display.full_refresh_every);
+    TEST_ASSERT_FALSE(config.power.deep_sleep);
+    TEST_ASSERT_EQUAL_UINT16(0, config.power.idle_check_minutes);
+    TEST_ASSERT_EQUAL_INT(core::WritePolicy::interval, config.cache.dashboards.policy);
+    TEST_ASSERT_EQUAL_UINT16(60, config.cache.dashboards.interval_minutes);
+    TEST_ASSERT_EQUAL_INT(core::WritePolicy::interval, config.cache.selected_page.policy);
+    TEST_ASSERT_EQUAL_UINT16(60, config.cache.selected_page.interval_minutes);
+    TEST_ASSERT_EQUAL_INT(core::WriteFailurePolicy::warn_and_sleep, config.cache.write_failure);
     TEST_ASSERT_TRUE(config.server.present);
     TEST_ASSERT_EQUAL_STRING("https://dash.example.lan:8443/e1001", config.server.base_url);
     TEST_ASSERT_TRUE(config.has_default_schedule);
+    TEST_ASSERT_FALSE(config.retry_failed_fetches);
     TEST_ASSERT_EQUAL_UINT(2, config.default_schedule.count);
     TEST_ASSERT_EQUAL_UINT(2, config.dashboard_count);
     TEST_ASSERT_EQUAL_UINT(2, config.enabled_dashboard_count);
@@ -70,6 +78,85 @@ void test_config_parsesTemplatePreservesSettingsAndConfiguredOrder() {
         weather.settings_json);
     TEST_ASSERT_EQUAL_UINT(1, core::effective_schedule(config, weather).count);
     TEST_ASSERT_EQUAL_UINT(2, core::effective_schedule(config, config.dashboards[1]).count);
+    TEST_ASSERT_EQUAL_UINT(0, config.dashboards[1].display_schedule.count);
+    TEST_ASSERT_EQUAL_UINT16(0, weather.stale_after_minutes);
+}
+
+void test_configParsesOptionalDisplayCadenceRetryAndAgeThreshold() {
+    constexpr char json[] =
+        R"({"retry_failed_fetches":true,"dashboards":[{"id":"clock","enabled":true,"display_schedule":[{"from":"06:00","to":"24:00","every_seconds":300}]},{"id":"weather","enabled":true,"stale_after_minutes":90}]})";
+    core::DeviceConfig config{};
+    core::ConfigError error{};
+
+    TEST_ASSERT_TRUE(parse(json, config, error));
+    TEST_ASSERT_TRUE(config.retry_failed_fetches);
+    TEST_ASSERT_EQUAL_UINT(1, config.dashboards[0].display_schedule.count);
+    TEST_ASSERT_EQUAL_UINT16(5, config.dashboards[0].display_schedule.windows[0].every_minutes);
+    TEST_ASSERT_EQUAL_UINT(0, core::effective_schedule(config, config.dashboards[0]).count);
+    TEST_ASSERT_EQUAL_UINT16(90, config.dashboards[1].stale_after_minutes);
+}
+
+void test_configRejectsInvalidDisplayCadenceRetryAndAgeThreshold() {
+    constexpr char display_on_weather[] =
+        R"({"dashboards":[{"id":"weather","enabled":true,"display_schedule":[]}]})";
+    constexpr char display_seconds[] =
+        R"({"dashboards":[{"id":"clock","enabled":true,"display_schedule":[{"from":"06:00","to":"24:00","every_seconds":90}]}]})";
+    constexpr char retry_type[] =
+        R"({"retry_failed_fetches":1,"dashboards":[{"id":"clock","enabled":true}]})";
+    constexpr char negative_age[] =
+        R"({"dashboards":[{"id":"clock","enabled":true,"stale_after_minutes":-1}]})";
+    core::DeviceConfig config{};
+    core::ConfigError error{};
+
+    TEST_ASSERT_FALSE(parse(display_on_weather, config, error));
+    TEST_ASSERT_EQUAL_STRING("$.dashboards[0].display_schedule", error.path);
+    TEST_ASSERT_FALSE(parse(display_seconds, config, error));
+    TEST_ASSERT_EQUAL_STRING("$.dashboards[0].display_schedule[0].every_seconds", error.path);
+    TEST_ASSERT_FALSE(parse(retry_type, config, error));
+    TEST_ASSERT_EQUAL_STRING("$.retry_failed_fetches", error.path);
+    TEST_ASSERT_FALSE(parse(negative_age, config, error));
+    TEST_ASSERT_EQUAL_STRING("$.dashboards[0].stale_after_minutes", error.path);
+}
+
+void test_configParsesPowerAndCachePolicies() {
+    constexpr char json[] =
+        R"({"power":{"deep_sleep":true,"idle_check_minutes":30},"cache":{"dashboards":{"policy":"always"},"selected_page":{"policy":"off"},"write_failure":"warn_and_stay_awake"},"dashboards":[{"id":"clock","enabled":true}]})";
+    core::DeviceConfig config{};
+    core::ConfigError error{};
+
+    TEST_ASSERT_TRUE(parse(json, config, error));
+    TEST_ASSERT_TRUE(config.power.deep_sleep);
+    TEST_ASSERT_EQUAL_UINT16(30, config.power.idle_check_minutes);
+    TEST_ASSERT_EQUAL_INT(core::WritePolicy::always, config.cache.dashboards.policy);
+    TEST_ASSERT_EQUAL_INT(core::WritePolicy::off, config.cache.selected_page.policy);
+    TEST_ASSERT_EQUAL_INT(core::WriteFailurePolicy::warn_and_stay_awake,
+                          config.cache.write_failure);
+}
+
+void test_configRejectsInvalidPowerAndCachePolicies() {
+    constexpr char deep_sleep_type[] =
+        R"({"power":{"deep_sleep":"true"},"dashboards":[{"id":"clock","enabled":true}]})";
+    constexpr char idle_check_type[] =
+        R"({"power":{"idle_check_minutes":-1},"dashboards":[{"id":"clock","enabled":true}]})";
+    constexpr char write_policy[] =
+        R"({"cache":{"dashboards":{"policy":"sometimes","interval_minutes":60}},"dashboards":[{"id":"clock","enabled":true}]})";
+    constexpr char missing_interval[] =
+        R"({"cache":{"dashboards":{"policy":"interval"}},"dashboards":[{"id":"clock","enabled":true}]})";
+    constexpr char failure_policy[] =
+        R"({"cache":{"write_failure":"ignore"},"dashboards":[{"id":"clock","enabled":true}]})";
+    core::DeviceConfig config{};
+    core::ConfigError error{};
+
+    TEST_ASSERT_FALSE(parse(deep_sleep_type, config, error));
+    TEST_ASSERT_EQUAL_STRING("$.power.deep_sleep", error.path);
+    TEST_ASSERT_FALSE(parse(idle_check_type, config, error));
+    TEST_ASSERT_EQUAL_STRING("$.power.idle_check_minutes", error.path);
+    TEST_ASSERT_FALSE(parse(write_policy, config, error));
+    TEST_ASSERT_EQUAL_STRING("$.cache.dashboards.policy", error.path);
+    TEST_ASSERT_FALSE(parse(missing_interval, config, error));
+    TEST_ASSERT_EQUAL_STRING("$.cache.dashboards.interval_minutes", error.path);
+    TEST_ASSERT_FALSE(parse(failure_policy, config, error));
+    TEST_ASSERT_EQUAL_STRING("$.cache.write_failure", error.path);
 }
 
 void test_configKeepsEmptyDashboardScheduleAsAnExplicitOverride() {
@@ -398,6 +485,42 @@ void test_configRejectsMalformedScheduleEntriesAndMissingCadence() {
     TEST_ASSERT_EQUAL_STRING("is required", error.reason);
 }
 
+void test_configAcceptsSecondCadencesAndLegacyMinutes() {
+    constexpr char json[] =
+        R"({"schedule":[{"from":"00:00","to":"06:00","every_seconds":0},{"from":"06:00","to":"12:00","every_seconds":3600},{"from":"12:00","to":"18:00","every":15},{"from":"18:00","to":"00:00","every_seconds":86400}],"dashboards":[{"id":"weather","enabled":true,"schedule":[{"from":"00:00","to":"00:01","every_seconds":60}]}]})";
+    core::DeviceConfig config{};
+    core::ConfigError error{};
+
+    TEST_ASSERT_TRUE(parse(json, config, error));
+    TEST_ASSERT_EQUAL_UINT16(0, config.default_schedule.windows[0].every_minutes);
+    TEST_ASSERT_EQUAL_UINT16(60, config.default_schedule.windows[1].every_minutes);
+    TEST_ASSERT_EQUAL_UINT16(15, config.default_schedule.windows[2].every_minutes);
+    TEST_ASSERT_EQUAL_UINT16(1440, config.default_schedule.windows[3].every_minutes);
+    TEST_ASSERT_EQUAL_UINT16(1, config.dashboards[0].schedule.windows[0].every_minutes);
+}
+
+void test_configRejectsInvalidOrAmbiguousSecondCadences() {
+    constexpr char both[] =
+        R"({"schedule":[{"from":"00:00","to":"01:00","every":1,"every_seconds":60}],"dashboards":[{"id":"clock","enabled":true}]})";
+    constexpr char fractional_minute[] =
+        R"({"schedule":[{"from":"00:00","to":"01:00","every_seconds":90}],"dashboards":[{"id":"clock","enabled":true}]})";
+    constexpr char excessive[] =
+        R"({"schedule":[{"from":"00:00","to":"01:00","every_seconds":86460}],"dashboards":[{"id":"clock","enabled":true}]})";
+    constexpr char negative[] =
+        R"({"schedule":[{"from":"00:00","to":"01:00","every_seconds":-60}],"dashboards":[{"id":"clock","enabled":true}]})";
+    core::DeviceConfig config{};
+    core::ConfigError error{};
+
+    TEST_ASSERT_FALSE(parse(both, config, error));
+    TEST_ASSERT_EQUAL_STRING("$.schedule[0]", error.path);
+    TEST_ASSERT_FALSE(parse(fractional_minute, config, error));
+    TEST_ASSERT_EQUAL_STRING("$.schedule[0].every_seconds", error.path);
+    TEST_ASSERT_FALSE(parse(excessive, config, error));
+    TEST_ASSERT_EQUAL_STRING("$.schedule[0].every_seconds", error.path);
+    TEST_ASSERT_FALSE(parse(negative, config, error));
+    TEST_ASSERT_EQUAL_STRING("$.schedule[0].every_seconds", error.path);
+}
+
 void test_configRejectsOverlappingDefaultAndDashboardWindows() {
     constexpr char json[] =
         R"({"schedule":[{"from":"22:00","to":"02:00","every":15},{"from":"01:00","to":"03:00","every":0}],"dashboards":[{"id":"clock","enabled":true}]})";
@@ -503,6 +626,10 @@ void tearDown() {}
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_config_parsesTemplatePreservesSettingsAndConfiguredOrder);
+    RUN_TEST(test_configParsesOptionalDisplayCadenceRetryAndAgeThreshold);
+    RUN_TEST(test_configRejectsInvalidDisplayCadenceRetryAndAgeThreshold);
+    RUN_TEST(test_configParsesPowerAndCachePolicies);
+    RUN_TEST(test_configRejectsInvalidPowerAndCachePolicies);
     RUN_TEST(test_configKeepsEmptyDashboardScheduleAsAnExplicitOverride);
     RUN_TEST(test_configFiltersDisabledDashboardsWithoutChangingConfiguredOrder);
     RUN_TEST(test_configRejectsMalformedJsonWithoutChangingOutput);
@@ -525,6 +652,8 @@ int main() {
     RUN_TEST(test_configRejectsScheduleWithInvalidWindowAndReportsItsPath);
     RUN_TEST(test_configRejectsInvalidScheduleTypesAndCadenceRanges);
     RUN_TEST(test_configRejectsMalformedScheduleEntriesAndMissingCadence);
+    RUN_TEST(test_configAcceptsSecondCadencesAndLegacyMinutes);
+    RUN_TEST(test_configRejectsInvalidOrAmbiguousSecondCadences);
     RUN_TEST(test_configRejectsOverlappingDefaultAndDashboardWindows);
     RUN_TEST(test_configRejectsInvalidSettingsSourceAndRequiresServerConfig);
     RUN_TEST(test_configRejectsMalformedSourceTokens);

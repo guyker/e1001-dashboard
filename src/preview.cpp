@@ -9,6 +9,7 @@
 #include "core/config.hpp"
 #include "core/registry.hpp"
 #include "core/sample_state.hpp"
+#include "core/navigation.hpp"
 #include "core/screen.hpp"
 #include "ui/icons.hpp"
 #include "ui/style.hpp"
@@ -120,6 +121,7 @@ int main(int argc, char* argv[]) {
 
     const core::DashboardList dashboards = core::all_dashboards();
     const int count = static_cast<int>(dashboards.count);
+    const int total_pages = count + core::kSystemPageCount;
     for (int index = 0; index < count; ++index) {
         const core::DashboardOps& dashboard = dashboards[static_cast<std::size_t>(index)];
         if (argc >= 3 && dashboard_id != dashboard.info.id) {
@@ -131,9 +133,9 @@ int main(int argc, char* argv[]) {
             if (argc >= 3 && state_name != core::to_name(state)) {
                 continue;
             }
-            const core::ScreenState screen = core::make_sample_state(state, index, count);
-            core::render_dashboard(dashboard, core::sample_has_model(state) ? model : nullptr,
-                                   screen, frame);
+            const void* drawable = core::sample_has_model(state) ? model : nullptr;
+            const auto screen = core::make_sample_state(state, index, total_pages, dashboard, drawable);
+            core::render_dashboard(dashboard, drawable, screen, frame);
             if (!write_pbm(out + dashboard.info.id + "-" + core::to_name(state) + ".pbm", frame)) {
                 return 1;
             }
@@ -149,6 +151,58 @@ int main(int argc, char* argv[]) {
     }
     core::render_setup_screen("$.wifi.ssid: is required", frame);
     if (!write_pbm(out + "system-setup.pbm", frame)) {
+        return 1;
+    }
+    core::render_startup_error(frame);
+    if (!write_pbm(out + "system-startup-error.pbm", frame)) {
+        return 1;
+    }
+    const core::DashboardOps& first = dashboards[0];
+    first.init_model(model);
+    first.sample(model);
+    auto warning = core::make_sample_state(core::SampleState::failed, 0, total_pages, first, model);
+    warning.storage_warning = true;
+    warning.data_age_seconds.reset();
+    warning.device.indoor.sampled_at = 0;
+    warning.unread_alerts = 3;
+    core::render_dashboard(first, model, warning, frame);
+    if (!write_pbm(out + "system-storage-warning.pbm", frame)) {
+        return 1;
+    }
+    auto status = core::make_sample_state(core::SampleState::failed, count, total_pages, first, model);
+    status.device.time.source = core::TimeSource::rtc;
+    status.device.battery = {};
+    const core::StatusDetails status_details{first.info.title, "27/12 10:00", "27/12 06:15",
+                                             core::FetchStatus::no_network};
+    core::render_status_screen(status, status_details, frame);
+    if (!write_pbm(out + "system-status-unmeasured.pbm", frame)) {
+        return 1;
+    }
+    status.device.battery.millivolts = 3820;
+    core::render_status_screen(status, status_details, frame);
+    if (!write_pbm(out + "system-status.pbm", frame)) {
+        return 1;
+    }
+    core::AlertLog alerts{};
+    const auto now = status.device.time.epoch_seconds;
+    core::raise_alert(alerts, core::AlertKind::time, "", core::FetchStatus::no_time, now - 600);
+    core::resolve_alert(alerts, core::AlertKind::time, "", now - 540);
+    core::raise_alert(alerts, core::AlertKind::indoor, "", core::FetchStatus::sensor_error, 0);
+    core::acknowledge_alerts(alerts, now - 480);
+    core::raise_alert(alerts, core::AlertKind::storage, "", core::FetchStatus::ok, 0);
+    core::raise_alert(alerts, core::AlertKind::update, "weather", core::FetchStatus::timeout, now);
+    status.page_index = count + 1;
+    status.unread_alerts = core::unread_alert_count(alerts);
+    const auto sample_time = [](void* context, std::int64_t epoch, core::LocalDateTime& local) {
+        const auto last = *static_cast<const std::int64_t*>(context);
+        const auto minutes = 9 * 60 + 41 - (last - epoch) / 60;
+        local = {2026, 12, 27, static_cast<std::uint8_t>(minutes / 60),
+                 static_cast<std::uint8_t>(minutes % 60)};
+        return minutes >= 0 && minutes < 24 * 60;
+    };
+    auto sample_epoch = now;
+    core::render_alerts_screen(status, alerts, sample_time, &sample_epoch, frame);
+    if (!write_pbm(out + "system-alerts.pbm", frame)) {
         return 1;
     }
     render_icon_sheet(frame);

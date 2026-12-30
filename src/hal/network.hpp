@@ -12,10 +12,12 @@ namespace hal {
 bool wifi_connect(const core::WifiConfig& wifi, unsigned timeout_ms);
 void wifi_off();
 
-// Applies the POSIX time zone (UTC when not configured), then waits up to `timeout_ms` for
-// SNTP while Wi-Fi is connected. Returns true once the clock holds a plausible time.
-bool sync_time(const core::TimeConfig& time, unsigned timeout_ms);
+// Applies the POSIX time zone (UTC when not configured), then checks network time only when
+// invalid or older than 24 hours. `synchronized_now` is true only after a new SNTP response.
+void configure_timezone(const core::TimeConfig& time);
+bool sync_time(const core::TimeConfig& time, unsigned timeout_ms, bool& synchronized_now);
 bool clock_valid();
+bool valid_epoch(std::int64_t epoch);
 
 std::int64_t now_epoch();
 ui::LocalTime local_time(std::int64_t epoch);

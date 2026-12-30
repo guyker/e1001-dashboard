@@ -8,6 +8,7 @@ namespace {
 
 constexpr std::uint16_t kMinutesPerDay = 24 * 60;
 constexpr std::int64_t kSearchHorizonSeconds = 8 * 24 * 60 * 60;
+constexpr std::int64_t kClockRecoverySeconds = 60 * 60;
 
 struct Segment {
     std::uint16_t from;
@@ -32,24 +33,20 @@ bool segments_overlap(const Segment& left, const Segment& right) {
     return left.from < right.to && right.from < left.to;
 }
 
-bool window_contains_tick(const ScheduleWindow& window, std::uint16_t minute) {
-    std::uint16_t elapsed = 0;
-    if (window.from_minute < window.to_minute) {
-        if (minute < window.from_minute || minute >= window.to_minute) {
-            return false;
-        }
-        elapsed = static_cast<std::uint16_t>(minute - window.from_minute);
-    } else {
-        if (minute >= window.from_minute) {
-            elapsed = static_cast<std::uint16_t>(minute - window.from_minute);
-        } else if (minute < window.to_minute) {
-            elapsed = static_cast<std::uint16_t>(kMinutesPerDay - window.from_minute + minute);
-        } else {
-            return false;
-        }
+std::optional<std::uint16_t> window_elapsed(const ScheduleWindow& window, std::uint16_t minute) {
+    if (window.every_minutes == 0) {
+        return std::nullopt;
     }
-
-    return window.every_minutes != 0 && elapsed % window.every_minutes == 0;
+    if (window.from_minute < window.to_minute) {
+        if (minute >= window.from_minute && minute < window.to_minute) {
+            return minute - window.from_minute;
+        }
+    } else if (minute >= window.from_minute) {
+        return minute - window.from_minute;
+    } else if (minute < window.to_minute) {
+        return kMinutesPerDay - window.from_minute + minute;
+    }
+    return std::nullopt;
 }
 
 }  // namespace
@@ -88,6 +85,22 @@ bool valid_local_date_time(const LocalDateTime& value) {
         max_day = 29;
     }
     return value.day >= 1 && value.day <= max_day;
+}
+
+bool in_schedule_window(std::int64_t epoch, const Schedule& schedule, ToLocalTime to_local,
+                        void* context) {
+    LocalDateTime local{};
+    if (schedule.count == 0 || schedule.count > kMaxScheduleWindows || to_local == nullptr ||
+        !to_local(context, epoch, local) || !valid_local_date_time(local)) {
+        return false;
+    }
+    const auto minute = static_cast<std::uint16_t>(local.hour * 60 + local.minute);
+    for (std::size_t i = 0; i < schedule.count; ++i) {
+        if (window_elapsed(schedule.windows[i], minute)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 bool validate_schedule(const Schedule& schedule, ScheduleError& error) {
@@ -171,7 +184,9 @@ std::optional<std::int64_t> next_update(std::int64_t now_epoch_seconds, const Sc
         const std::uint16_t minute =
             static_cast<std::uint16_t>(static_cast<unsigned>(local.hour) * 60U + local.minute);
         for (std::size_t i = 0; i < schedule.count; ++i) {
-            if (window_contains_tick(schedule.windows[i], minute)) {
+            const auto& window = schedule.windows[i];
+            const auto window_minute = window_elapsed(window, minute);
+            if (window_minute && *window_minute % window.every_minutes == 0) {
                 return candidate_seconds;
             }
         }
@@ -180,6 +195,30 @@ std::optional<std::int64_t> next_update(std::int64_t now_epoch_seconds, const Sc
         candidate_seconds += 60;
     }
     return std::nullopt;
+}
+
+std::int64_t clock_recovery_due(std::int64_t now,
+                                std::optional<std::int64_t> last_failed_attempt) {
+    if (!last_failed_attempt || *last_failed_attempt > now) {
+        return now;
+    }
+    constexpr auto kLatestAttempt = std::numeric_limits<std::int64_t>::max() - kClockRecoverySeconds;
+    return *last_failed_attempt > kLatestAttempt ? std::numeric_limits<std::int64_t>::max()
+                                                : *last_failed_attempt + kClockRecoverySeconds;
+}
+
+std::optional<std::uint32_t> wake_delay_seconds(std::int64_t now,
+                                               std::optional<std::int64_t> next_due,
+                                               std::uint16_t idle_check_minutes) {
+    if (!next_due) {
+        return idle_check_minutes == 0 ? std::nullopt
+                                       : std::optional<std::uint32_t>{idle_check_minutes * 60U};
+    }
+    if (*next_due <= now) {
+        return 0;
+    }
+    const auto delay = static_cast<std::uint64_t>(*next_due) - static_cast<std::uint64_t>(now);
+    return static_cast<std::uint32_t>(delay > UINT32_MAX ? UINT32_MAX : delay);
 }
 
 }  // namespace core

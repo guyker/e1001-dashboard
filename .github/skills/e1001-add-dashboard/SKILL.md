@@ -33,7 +33,7 @@ config image is regenerated. Config IDs must match dashboards compiled into `kAl
      namespace `dashboards::<id>`.
    - `view.cpp`: draw only inside the canvas you are given, using `ui/` components (cards,
      icons, value styles) and the rules in `.github/instructions/ui.instructions.md`. No
-     Arduino headers, no I/O, no clock reads (use the `ViewContext` time).
+     Arduino headers, no I/O, no clock reads (use `ViewContext::device.time`).
    - Choose the data source(s) ("Data sources" in `DESIGN.md`). Ask the user if unclear:
      direct suits small public APIs without OAuth; server suits OAuth, private
      credentials, merged services, or heavy processing.
@@ -45,9 +45,9 @@ config image is regenerated. Config IDs must match dashboards compiled into `kAl
        `server.schema.json` describing that object; add a unit test for `parse` with
        valid, missing-field, and wrong-type payloads, and a sample payload for
        `tools/sample-server.py`.
-     - Local SHT4x data: use `core::make_sht4x_ops` and implement
-       `update_sht4x` in portable `sensor.cpp`; hardware reads belong in `hal/`.
-       Other local-only dashboards use `make_ops` and no network functions.
+     - Local SHT4x data: read `ViewContext::device.indoor`. Only Clock schedules
+       measurement and persists the reading; additional dashboards do not register
+       their own sensor callback. Local-only dashboards use `make_ops`.
      In every path return a `FetchStatus` for every failure instead of partially filling
      the model, and read settings from the `settings_json` you receive, never globals.
    - `sample.cpp`: realistic sample models, including long text, so the preview shows

@@ -24,7 +24,7 @@ bool fail(core::ConfigError& error, const char* reason) {
 
 bool load_config(core::DeviceConfig& out, core::ConfigError& error) {
     if (!LittleFS.begin(false)) {
-        return fail(error, "no configuration image; flash e1001-config.bin");
+        return fail(error, "configuration partition is unreadable or not installed");
     }
     File file = LittleFS.open(kPath, "r");
     if (!file) {

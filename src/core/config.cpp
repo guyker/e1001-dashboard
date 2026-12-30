@@ -268,8 +268,8 @@ bool parse_schedule(JsonVariantConst value, const char* path, Schedule& out, Con
             return fail(error, item_path, "must be an object");
         }
         JsonObjectConst object = item.as<JsonObjectConst>();
-        constexpr const char* kFields[] = {"from", "to", "every"};
-        if (!validate_keys(object, item_path, kFields, 3, error)) {
+        constexpr const char* kFields[] = {"from", "to", "every", "every_seconds"};
+        if (!validate_keys(object, item_path, kFields, 4, error)) {
             return false;
         }
 
@@ -295,20 +295,30 @@ bool parse_schedule(JsonVariantConst value, const char* path, Schedule& out, Con
             return fail(error, to_path, "must be a valid end time from 00:00 through 24:00");
         }
 
+        const bool has_minutes = has_key(object, "every");
+        const bool has_seconds = has_key(object, "every_seconds");
+        if (has_minutes && has_seconds) {
+            return fail(error, item_path, "use either every or every_seconds, not both");
+        }
         char every_path[96]{};
-        make_path(every_path, item_path, "every");
-        if (!has_key(object, "every")) {
+        const char* every_key = has_seconds ? "every_seconds" : "every";
+        make_path(every_path, item_path, every_key);
+        if (!has_minutes && !has_seconds) {
             return fail(error, every_path, "is required");
         }
-        JsonVariantConst every = object["every"];
+        JsonVariantConst every = object[every_key];
         if (!every.is<std::uint32_t>()) {
             return fail(error, every_path, "must be an unsigned integer");
         }
-        const std::uint32_t every_minutes = every.as<std::uint32_t>();
-        if (every_minutes > 1440) {
+        const std::uint32_t cadence = every.as<std::uint32_t>();
+        if (has_seconds && (cadence > 86400 || cadence % 60 != 0)) {
+            return fail(error, every_path, "must be between 0 and 86400 and a multiple of 60");
+        }
+        if (!has_seconds && cadence > 1440) {
             return fail(error, every_path, "must be between 0 and 1440");
         }
-        parsed.windows[index].every_minutes = static_cast<std::uint16_t>(every_minutes);
+        parsed.windows[index].every_minutes =
+            static_cast<std::uint16_t>(has_seconds ? cadence / 60 : cadence);
         ++index;
     }
     parsed.count = index;
@@ -373,6 +383,106 @@ bool parse_display(JsonVariantConst value, DeviceConfig& config, ConfigError& er
         return false;
     }
     config.display.present = true;
+    return true;
+}
+
+bool parse_power(JsonVariantConst value, DeviceConfig& config, ConfigError& error) {
+    constexpr const char* kFields[] = {"deep_sleep", "idle_check_minutes"};
+    constexpr const char kPath[] = "$.power";
+    if (!value.is<JsonObjectConst>()) {
+        return fail(error, kPath, "must be an object");
+    }
+    JsonObjectConst object = value.as<JsonObjectConst>();
+    if (!validate_keys(object, kPath, kFields, 2, error)) {
+        return false;
+    }
+    if (has_key(object, "deep_sleep")) {
+        if (!object["deep_sleep"].is<bool>()) {
+            return fail(error, "$.power.deep_sleep", "must be a boolean");
+        }
+        config.power.deep_sleep = object["deep_sleep"].as<bool>();
+    }
+    if (has_key(object, "idle_check_minutes") &&
+        !read_u16(object, "idle_check_minutes", 0, 65535, config.power.idle_check_minutes, kPath,
+                  error)) {
+        return false;
+    }
+    return true;
+}
+
+bool parse_persist_policy(JsonVariantConst value, PersistPolicyConfig& out, const char* path,
+                          ConfigError& error) {
+    constexpr const char* kFields[] = {"policy", "interval_minutes"};
+    if (!value.is<JsonObjectConst>()) {
+        return fail(error, path, "must be an object");
+    }
+    JsonObjectConst object = value.as<JsonObjectConst>();
+    if (!validate_keys(object, path, kFields, 2, error)) {
+        return false;
+    }
+    char policy_path[96]{};
+    make_path(policy_path, path, "policy");
+    if (!has_key(object, "policy")) {
+        return fail(error, policy_path, "is required");
+    }
+    if (!object["policy"].is<const char*>()) {
+        return fail(error, policy_path, "must be a string");
+    }
+    const char* policy = object["policy"].as<const char*>();
+    if (std::strcmp(policy, "always") == 0) {
+        out.policy = WritePolicy::always;
+    } else if (std::strcmp(policy, "interval") == 0) {
+        out.policy = WritePolicy::interval;
+    } else if (std::strcmp(policy, "off") == 0) {
+        out.policy = WritePolicy::off;
+    } else {
+        return fail(error, policy_path, "must be always, interval, or off");
+    }
+    if (out.policy == WritePolicy::interval) {
+        if (!read_u16(object, "interval_minutes", 1, 65535, out.interval_minutes, path, error)) {
+            return false;
+        }
+    } else if (has_key(object, "interval_minutes") &&
+               !read_u16(object, "interval_minutes", 1, 65535, out.interval_minutes, path, error)) {
+        return false;
+    }
+    return true;
+}
+
+bool parse_cache(JsonVariantConst value, DeviceConfig& config, ConfigError& error) {
+    constexpr const char* kFields[] = {"dashboards", "selected_page", "write_failure"};
+    constexpr const char kPath[] = "$.cache";
+    if (!value.is<JsonObjectConst>()) {
+        return fail(error, kPath, "must be an object");
+    }
+    JsonObjectConst object = value.as<JsonObjectConst>();
+    if (!validate_keys(object, kPath, kFields, 3, error)) {
+        return false;
+    }
+    if (has_key(object, "dashboards") &&
+        !parse_persist_policy(object["dashboards"], config.cache.dashboards,
+                              "$.cache.dashboards", error)) {
+        return false;
+    }
+    if (has_key(object, "selected_page") &&
+        !parse_persist_policy(object["selected_page"], config.cache.selected_page,
+                              "$.cache.selected_page", error)) {
+        return false;
+    }
+    if (has_key(object, "write_failure")) {
+        if (!object["write_failure"].is<const char*>()) {
+            return fail(error, "$.cache.write_failure", "must be a string");
+        }
+        const char* policy = object["write_failure"].as<const char*>();
+        if (std::strcmp(policy, "warn_and_sleep") == 0) {
+            config.cache.write_failure = WriteFailurePolicy::warn_and_sleep;
+        } else if (std::strcmp(policy, "warn_and_stay_awake") == 0) {
+            config.cache.write_failure = WriteFailurePolicy::warn_and_stay_awake;
+        } else {
+            return fail(error, "$.cache.write_failure",
+                        "must be warn_and_sleep or warn_and_stay_awake");
+        }
+    }
     return true;
 }
 
@@ -441,8 +551,9 @@ bool parse_dashboards(JsonVariant value, DashboardList compiled, DeviceConfig& c
         }
         JsonObject object = item.as<JsonObject>();
         JsonObjectConst const_object = object;
-        constexpr const char* kFields[] = {"id", "enabled", "schedule", "settings"};
-        if (!validate_keys(const_object, item_path, kFields, 4, error)) {
+        constexpr const char* kFields[] = {"id", "enabled", "schedule", "display_schedule",
+                                           "stale_after_minutes", "settings"};
+        if (!validate_keys(const_object, item_path, kFields, 6, error)) {
             return false;
         }
 
@@ -487,6 +598,22 @@ bool parse_dashboards(JsonVariant value, DashboardList compiled, DeviceConfig& c
                 return false;
             }
             dashboard.has_schedule = true;
+        }
+        if (has_key(const_object, "display_schedule")) {
+            char path[96]{};
+            make_path(path, item_path, "display_schedule");
+            if (std::strcmp(dashboard.id, "clock") != 0) {
+                return fail(error, path, "is supported only by the Clock dashboard");
+            }
+            if (!parse_schedule(const_object["display_schedule"], path, dashboard.display_schedule,
+                                error)) {
+                return false;
+            }
+        }
+        if (has_key(const_object, "stale_after_minutes") &&
+            !read_u16(const_object, "stale_after_minutes", 0, 65535, dashboard.stale_after_minutes,
+                      item_path, error)) {
+            return false;
         }
 
         if (has_key(const_object, "settings")) {
@@ -562,9 +689,10 @@ bool parse_config(const char* json, std::size_t json_size, DashboardList compile
         return fail(error, "$", "root must be an object");
     }
 
-    constexpr const char* kFields[] = {"wifi", "time", "schedule", "display", "server", "dashboards"};
+    constexpr const char* kFields[] = {"wifi", "time", "schedule", "retry_failed_fetches",
+                                        "display", "power", "cache", "server", "dashboards"};
     JsonObjectConst root = document.as<JsonObjectConst>();
-    if (!validate_keys(root, "$", kFields, 6, error)) {
+    if (!validate_keys(root, "$", kFields, 9, error)) {
         return false;
     }
 
@@ -581,7 +709,19 @@ bool parse_config(const char* json, std::size_t json_size, DashboardList compile
         }
         parsed.has_default_schedule = true;
     }
+    if (has_key(root, "retry_failed_fetches")) {
+        if (!root["retry_failed_fetches"].is<bool>()) {
+            return fail(error, "$.retry_failed_fetches", "must be a boolean");
+        }
+        parsed.retry_failed_fetches = root["retry_failed_fetches"].as<bool>();
+    }
     if (has_key(root, "display") && !parse_display(root["display"], parsed, error)) {
+        return false;
+    }
+    if (has_key(root, "power") && !parse_power(root["power"], parsed, error)) {
+        return false;
+    }
+    if (has_key(root, "cache") && !parse_cache(root["cache"], parsed, error)) {
         return false;
     }
     if (has_key(root, "server") && !parse_server(root["server"], parsed, error)) {

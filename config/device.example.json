@@ -3,10 +3,20 @@
   "wifi": { "ssid": "YOUR-SSID", "password": "YOUR-PASSWORD" },
   "time": { "tz": "IST-2IDT,M3.4.4/26,M10.5.0", "ntp": "pool.ntp.org" },
   "schedule": [
-    { "from": "00:00", "to": "06:00", "every": 0 },
-    { "from": "06:00", "to": "00:00", "every": 60 }
+    { "from": "00:00", "to": "06:00", "every_seconds": 0 },
+    { "from": "06:00", "to": "00:00", "every_seconds": 3600 }
   ],
+  "retry_failed_fetches": false,
   "display": { "full_refresh_every": 10 },
+  "power": {
+    "deep_sleep": false,
+    "idle_check_minutes": 0
+  },
+  "cache": {
+    "dashboards": { "policy": "interval", "interval_minutes": 60 },
+    "selected_page": { "policy": "interval", "interval_minutes": 60 },
+    "write_failure": "warn_and_sleep"
+  },
   "server": {
     "_comment": "Needed only if an enabled dashboard uses \"source\": \"server\". See DESIGN.md, Data sources.",
     "base_url": "https://dash.example.lan:8443/e1001",
@@ -14,13 +24,19 @@
     "timeout_s": 10
   },
   "dashboards": [
-    { "id": "clock", "enabled": true },
+    {
+      "id": "clock",
+      "enabled": true,
+      "_comment": "Optional extra redraws without a sensor read; rename _display_schedule to enable.",
+      "_display_schedule": [ { "from": "06:00", "to": "24:00", "every_seconds": 300 } ]
+    },
     {
       "id": "weather",
       "enabled": true,
+      "_stale_after_minutes": 60,
       "schedule": [
-        { "from": "00:00", "to": "06:00", "every": 60 },
-        { "from": "06:00", "to": "00:00", "every": 15 }
+        { "from": "00:00", "to": "06:00", "every_seconds": 3600 },
+        { "from": "06:00", "to": "00:00", "every_seconds": 900 }
       ],
       "settings": { "source": "open-meteo", "name": "Tel Aviv-Yafo", "lat": 32.08, "lon": 34.78, "units": "metric" },
       "_settings_via_server": { "source": "server" }

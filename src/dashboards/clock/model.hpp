@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 
 #include "core/dashboard.hpp"
 #include "core/sht4x.hpp"
@@ -23,5 +24,6 @@ struct Model {
 void draw(const Model& model, const ui::Canvas& content, const ui::ViewContext& context);
 void sample(Model& model);
 core::FetchStatus update_sht4x(const core::sht4x::Reading& reading, Model& model);
+std::optional<core::sht4x::Reading> cached_sht4x(const Model& model);
 
 }  // namespace dashboards::clock

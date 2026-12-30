@@ -15,7 +15,7 @@ applyTo: "src/firmware.cpp,src/app/**,src/hal/**,platformio.ini"
 | Buttons: refresh (green), right, left | 3 / 4 / 5 | Active low, use pull-ups |
 | Status LED (green) | 6 | Active low |
 | Buzzer | 45 | PWM (LEDC) |
-| Battery voltage ADC / measurement enable | 1 / 21 | Voltage divider x2; enable before reading |
+| Battery voltage ADC / measurement enable | 1 / 21 | Voltage divider x2; GPIO21 high only while sampling |
 | I2C SDA / SCL | 19 / 20 | SHT4x temperature and humidity sensor, PCF8563 RTC |
 | Debug UART TX / RX | 43 / 44 | Through the USB-C serial bridge, 115200 baud |
 
@@ -30,12 +30,12 @@ before using it, and add it here.
   bus and block refreshes.
 - Always hibernate the panel after a refresh, and before deep sleep. A panel left powered
   fades and wastes battery.
-- Use full refreshes by default. Clock-only minute redraws use partial refreshes without a
-  sensor read. Partial refreshes are faster but leave ghosting; if one
+- Use full refreshes by default. Partial refreshes are faster but leave ghosting; if one
   is used, force a full refresh periodically.
 - Every wait must be bounded. A hung Wi-Fi connect, HTTP request, or panel BUSY must time
   out and still let the device show an error state and sleep.
-- Keep the time awake short: render, refresh, sleep. Do not poll in `loop()`.
+- With deep sleep enabled, finish pending work and arm wake without waiting in a
+  blocking loop. The awake fallback still checks the current dashboard's schedule.
 - Never commit Wi-Fi credentials, API keys, or tokens. Keep them in an ignored local file
   and document the required keys instead.
 - Pin library and platform versions in `platformio.ini`. Changing a version is a

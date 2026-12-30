@@ -1,5 +1,7 @@
 #include <unity.h>
 
+#include "core/cache.hpp"
+#include "core/page_status.hpp"
 #include "core/registry.hpp"
 #include "core/sht4x.hpp"
 #include "dashboards/clock/model.hpp"
@@ -88,6 +90,47 @@ void constructs_clock_model_in_framework_storage_before_sensor_updates() {
     TEST_ASSERT_EQUAL_INT(237, model->indoor_temp_c10);
 }
 
+void projects_last_good_indoor_data_from_the_existing_clock_cache_after_a_sensor_error() {
+    const auto* ops = core::find_dashboard("clock");
+    TEST_ASSERT_NOT_NULL(ops);
+    constexpr std::int64_t sampled_at = 1798364460;
+    using Model = dashboards::clock::Model;
+    Model model{};
+    TEST_ASSERT_EQUAL_INT(core::FetchStatus::ok, ops->update_sht4x({237, 43}, &model));
+    std::uint8_t record[core::kCacheHeaderBytes + sizeof(Model)]{};
+    std::size_t size = 0;
+    TEST_ASSERT_TRUE(core::encode_cache_record(ops->info.schema_version, &model, sizeof model,
+                                                {1, sampled_at}, record, sizeof record, size));
+    Model restored{};
+    core::CacheMetadata metadata{};
+    TEST_ASSERT_TRUE(core::decode_cache_record(record, size, ops->info.schema_version, &restored,
+                                                sizeof restored, metadata));
+    core::PageStatus status;
+    core::record_fetch(status, core::FetchStatus::ok, metadata.fetched_at);
+    core::record_fetch(status, core::FetchStatus::sensor_error, sampled_at + 60);
+    const auto snapshot = core::indoor_snapshot(*ops, &restored, status);
+    TEST_ASSERT_TRUE(snapshot.reading.has_value());
+    TEST_ASSERT_EQUAL_INT(237, snapshot.reading->temperature_c10);
+    TEST_ASSERT_EQUAL_UINT8(43, snapshot.reading->humidity_pct);
+    TEST_ASSERT_EQUAL_INT64(sampled_at, snapshot.sampled_at);
+    TEST_ASSERT_TRUE(snapshot.sensor_error);
+}
+
+void indoor_snapshot_does_not_invent_a_reading_or_timestamp() {
+    const auto* ops = core::find_dashboard("clock");
+    TEST_ASSERT_NOT_NULL(ops);
+    dashboards::clock::Model model{};
+    core::PageStatus status;
+    status.has_model = true;
+    TEST_ASSERT_FALSE(core::indoor_snapshot(*ops, &model, status).reading.has_value());
+    TEST_ASSERT_EQUAL_INT(core::FetchStatus::ok, ops->update_sht4x({0, 0}, &model));
+    core::record_fetch(status, core::FetchStatus::ok, 0);
+    const auto snapshot = core::indoor_snapshot(*ops, &model, status);
+    TEST_ASSERT_TRUE(snapshot.reading.has_value());
+    TEST_ASSERT_EQUAL_INT64(0, snapshot.sampled_at);
+    TEST_ASSERT_FALSE(snapshot.sensor_error);
+}
+
 }  // namespace
 
 void setUp() {}
@@ -99,5 +142,7 @@ int main() {
     RUN_TEST(rejects_bad_crc_or_out_of_range_temperature_without_changing_output);
     RUN_TEST(applies_valid_reading_and_preserves_model_on_invalid_values);
     RUN_TEST(constructs_clock_model_in_framework_storage_before_sensor_updates);
+    RUN_TEST(projects_last_good_indoor_data_from_the_existing_clock_cache_after_a_sensor_error);
+    RUN_TEST(indoor_snapshot_does_not_invent_a_reading_or_timestamp);
     return UNITY_END();
 }

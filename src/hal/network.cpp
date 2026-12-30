@@ -2,8 +2,13 @@
 
 #include <Arduino.h>
 #include <WiFi.h>
+#include <esp_attr.h>
+#include <esp_sntp.h>
 
+#include <atomic>
+#include <cstdlib>
 #include <ctime>
+#include <sys/time.h>
 
 namespace hal {
 namespace {
@@ -12,6 +17,14 @@ constexpr std::int64_t kPlausibleEpoch = 1735689600;  // 2025-01-01T00:00:00Z
 constexpr char kDefaultZone[] = "UTC0";
 constexpr char kDefaultNtp[] = "pool.ntp.org";
 constexpr std::uint32_t kPollMs = 100;
+constexpr std::int64_t kSecondsPerDay = 24 * 60 * 60;
+
+RTC_DATA_ATTR std::int64_t last_ntp_sync_epoch = 0;
+std::atomic<bool> ntp_sync_received{false};
+
+void on_time_sync(struct timeval*) {
+    ntp_sync_received.store(true, std::memory_order_relaxed);
+}
 
 }  // namespace
 
@@ -40,22 +53,44 @@ void wifi_off() {
     WiFi.mode(WIFI_OFF);
 }
 
-bool sync_time(const core::TimeConfig& time, unsigned timeout_ms) {
-    const bool configured = time.present;
-    configTzTime(configured ? time.timezone : kDefaultZone,
-                 configured ? time.ntp_server : kDefaultNtp);
+void configure_timezone(const core::TimeConfig& time) {
+    setenv("TZ", time.present ? time.timezone : kDefaultZone, 1);
+    tzset();
+}
+
+bool sync_time(const core::TimeConfig& time, unsigned timeout_ms, bool& synchronized_now) {
+    synchronized_now = false;
+    configure_timezone(time);
+    const std::int64_t now = now_epoch();
+    if (clock_valid() && last_ntp_sync_epoch > 0 && now >= last_ntp_sync_epoch &&
+        now - last_ntp_sync_epoch < kSecondsPerDay) {
+        return true;
+    }
+
+    ntp_sync_received.store(false, std::memory_order_relaxed);
+    esp_sntp_set_time_sync_notification_cb(on_time_sync);
+    configTzTime(time.present ? time.timezone : kDefaultZone,
+                 time.present ? time.ntp_server : kDefaultNtp);
     const std::uint32_t started = millis();
-    while (!clock_valid()) {
-        if (millis() - started >= timeout_ms) {
-            return false;
-        }
+    while (!ntp_sync_received.load(std::memory_order_relaxed) && millis() - started < timeout_ms) {
         delay(kPollMs);
     }
-    return true;
+    esp_sntp_stop();
+    synchronized_now = ntp_sync_received.load(std::memory_order_relaxed) && clock_valid();
+    if (synchronized_now) {
+        last_ntp_sync_epoch = now_epoch();
+    } else {
+        ESP_LOGW("E1001", "No usable SNTP response; retaining system time if valid");
+    }
+    return clock_valid();
 }
 
 bool clock_valid() {
-    return now_epoch() >= kPlausibleEpoch;
+    return valid_epoch(now_epoch());
+}
+
+bool valid_epoch(std::int64_t epoch) {
+    return epoch >= kPlausibleEpoch;
 }
 
 std::int64_t now_epoch() {

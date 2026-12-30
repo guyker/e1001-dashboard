@@ -1,6 +1,7 @@
 #include <cstdio>
 #include <cstdlib>
 
+#include "core/device_snapshot.hpp"
 #include "dashboards/clock/model.hpp"
 #include "ui/icons.hpp"
 #include "ui/style.hpp"
@@ -33,8 +34,9 @@ const char* humidity_text(std::uint8_t pct) {
 
 }  // namespace
 
-void draw(const Model& model, const ui::Canvas& content, const ui::ViewContext& context) {
-    const ui::LocalTime& now = context.now;
+void draw(const Model&, const ui::Canvas& content, const ui::ViewContext& context) {
+    const ui::LocalTime& now = context.device.time.local;
+    const auto& indoor = context.device.indoor.reading;
     const int cx = content.width() / 2;
 
     char time_text[6];
@@ -54,20 +56,20 @@ void draw(const Model& model, const ui::Canvas& content, const ui::ViewContext& 
 
     char temp_text[8] = "--";
     char humidity_value[4] = "--";
-    if (model.has_sensor) {
-        const int magnitude = std::abs(static_cast<int>(model.indoor_temp_c10));
+    if (indoor) {
+        const int magnitude = std::abs(static_cast<int>(indoor->temperature_c10));
         std::snprintf(temp_text, sizeof temp_text, "%s%d.%d",
-                      model.indoor_temp_c10 < 0 ? "-" : "", magnitude / 10, magnitude % 10);
+                      indoor->temperature_c10 < 0 ? "-" : "", magnitude / 10, magnitude % 10);
         std::snprintf(humidity_value, sizeof humidity_value, "%u",
-                      static_cast<unsigned>(model.humidity_pct));
+                      static_cast<unsigned>(indoor->humidity_pct));
     }
     ui::draw_stat_card(content, ui::column(row, 3, 0, ui::style::kGap),
                        {"INDOOR", &home, temp_text, "C",
-                        model.has_sensor ? comfort_text(model.indoor_temp_c10) : "No sensor",
+                        indoor ? comfort_text(indoor->temperature_c10) : "No sensor",
                         true});
     ui::draw_stat_card(content, ui::column(row, 3, 1, ui::style::kGap),
                        {"HUMIDITY", &droplet, humidity_value, "%",
-                        model.has_sensor ? humidity_text(model.humidity_pct) : "No sensor"});
+                        indoor ? humidity_text(indoor->humidity_pct) : "No sensor"});
 
     char week_text[4];
     char day_text[24];

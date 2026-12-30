@@ -5,36 +5,20 @@
 
 #include <cstddef>
 
+#include "hal/i2c_bus.hpp"
+
 namespace hal {
 namespace {
 
-constexpr int kSdaPin = 19;
-constexpr int kSclPin = 20;
 constexpr std::uint8_t kAddress = 0x44;
 constexpr std::uint8_t kHighPrecisionMeasure = 0xFD;
-constexpr std::uint16_t kBusTimeoutMs = 100;
-constexpr std::uint32_t kI2cFrequencyHz = 100000;
 constexpr unsigned kMeasurementWaitMs = 10;
 constexpr std::size_t kResponseBytes = 6;
-
-bool bus_started = false;
-
-bool start_bus() {
-    if (bus_started) {
-        return true;
-    }
-    if (!Wire.begin(kSdaPin, kSclPin, kI2cFrequencyHz)) {
-        return false;
-    }
-    Wire.setTimeOut(kBusTimeoutMs);
-    bus_started = true;
-    return true;
-}
 
 }  // namespace
 
 bool read_sht4x(core::sht4x::Reading& out) {
-    if (!start_bus()) {
+    if (!start_i2c_bus()) {
         return false;
     }
     Wire.beginTransmission(kAddress);

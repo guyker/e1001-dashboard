@@ -53,7 +53,7 @@ modern, glanceable screen.
 - Show state, not blanks. The framework handles data states: stale and failed data are
   flagged in the top bar, and a dashboard without data gets the standard error panel. A
   view only has to draw a valid model, including empty lists and missing sensors.
-- Show units and the data time ("Updated 09:15") so stale data is obvious.
+- Show units and data age ("Updated 5m"); show unknown age explicitly when time is unreliable.
 
 ## Verify
 

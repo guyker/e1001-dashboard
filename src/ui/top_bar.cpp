@@ -1,5 +1,6 @@
 #include "ui/top_bar.hpp"
 
+#include <algorithm>
 #include <cstdio>
 
 #include "ui/icons.hpp"
@@ -69,47 +70,55 @@ int draw_battery(const Canvas& canvas, int right, int percent, bool low) {
     return left - kItemGap;
 }
 
-int draw_wifi(const Canvas& canvas, int right, WifiState wifi) {
-    if (wifi == WifiState::unknown) {
-        return right;
-    }
+int draw_wifi(const Canvas& canvas, int right, bool last_failed) {
     const Icon wifi_icon = icon::make(icon::Set::embedded, icon::code::kWifi, 2);
-    int left = right - kIconSize;
-    canvas.icon(left, (kBarHeight - kIconSize) / 2, wifi_icon, Color::white);
-    if (wifi == WifiState::failed) {
-        const Icon cross = icon::make(icon::Set::check, icon::code::kCross, 1);
-        canvas.fill({left + kIconSize - 6, kBarHeight / 2, 10, 10}, Color::black);
-        canvas.icon(left + kIconSize - 5, kBarHeight / 2 + 1, cross, Color::white);
-    }
-    return left - kItemGap;
+    return draw_status_item(canvas, right, &wifi_icon, last_failed ? "Off !" : "Off", last_failed);
 }
 
 int draw_freshness(const Canvas& canvas, int right, const TopBarModel& model) {
-    char time_text[6] = "--:--";
-    if (model.has_update_time) {
-        format_clock(time_text, sizeof time_text, model.updated.hour, model.updated.minute);
+    constexpr std::int64_t kMinute = 60;
+    constexpr std::int64_t kHour = 60 * kMinute;
+    constexpr std::int64_t kDay = 24 * kHour;
+    char age[16] = "age ?";
+    if (model.data_age_seconds) {
+        const auto seconds = *model.data_age_seconds;
+        if (seconds < kMinute) {
+            std::snprintf(age, sizeof age, "<1m");
+        } else if (seconds < kHour) {
+            std::snprintf(age, sizeof age, "%lldm", static_cast<long long>(seconds / kMinute));
+        } else if (seconds < kDay) {
+            std::snprintf(age, sizeof age, "%lldh", static_cast<long long>(seconds / kHour));
+        } else if (seconds < 1000 * kDay) {
+            std::snprintf(age, sizeof age, "%lldd", static_cast<long long>(seconds / kDay));
+        } else {
+            std::snprintf(age, sizeof age, "999d+");
+        }
     }
     char text[24];
-    switch (model.freshness) {
+    switch (*model.freshness) {
         case Freshness::fresh: {
-            std::snprintf(text, sizeof text, "Updated %s", time_text);
+            std::snprintf(text, sizeof text, "Updated %s", age);
             return draw_status_item(canvas, right, nullptr, text, false);
         }
         case Freshness::stale: {
             const Icon timer = icon::make(icon::Set::app, icon::code::kTimer, 2);
-            std::snprintf(text, sizeof text, "Stale %s", time_text);
+            std::snprintf(text, sizeof text, "Stale %s", age);
             return draw_status_item(canvas, right, &timer, text, true);
         }
         case Freshness::failed: {
             const Icon warning = icon::make(icon::Set::embedded, icon::code::kWarning, 2);
-            std::snprintf(text, sizeof text, model.has_update_time ? "Failed %s" : "Failed",
-                          time_text);
+            std::snprintf(text, sizeof text, model.has_data ? "Failed %s" : "Failed", age);
             return draw_status_item(canvas, right, &warning, text, true);
         }
         case Freshness::none:
             break;
     }
     return draw_status_item(canvas, right, nullptr, "No data yet", false);
+}
+
+int draw_warning(const Canvas& canvas, int right, const char* text) {
+    const Icon warning = icon::make(icon::Set::embedded, icon::code::kWarning, 2);
+    return draw_status_item(canvas, right, &warning, text, true);
 }
 
 }  // namespace
@@ -122,12 +131,26 @@ void draw_top_bar(const Canvas& screen, const TopBarModel& model) {
     if (model.battery_percent >= 0) {
         right = draw_battery(bar, right, model.battery_percent, model.battery_low);
     }
-    right = draw_wifi(bar, right, model.wifi);
-    right = draw_freshness(bar, right, model);
+    right = draw_wifi(bar, right, model.wifi_last_failed);
+    if (model.storage_warning) {
+        right = draw_warning(bar, right, "Storage");
+    } else if (model.rtc_warning) {
+        right = draw_warning(bar, right, "RTC");
+    }
+    if (model.freshness) {
+        right = draw_freshness(bar, right, model);
+    }
+    if (model.unread_alerts != 0) {
+        const Icon bell = icon::make(icon::Set::embedded, icon::code::kBell, 2);
+        char count[12]{};
+        std::snprintf(count, sizeof count, "%u", model.unread_alerts);
+        right = draw_status_item(bar, right, &bell, count, true);
+    }
 
     const int dots_width = model.page_count > 1 ? (model.page_count - 1) * 16 + 8 : 0;
-    const int dots_left = kScreenWidth / 2 - dots_width / 2;
-    draw_page_dots(bar, kScreenWidth / 2, kDotsCenterY, model.page_count, model.page_index,
+    const int dots_center = std::min(kScreenWidth / 2, right - dots_width / 2);
+    const int dots_left = dots_center - dots_width / 2;
+    draw_page_dots(bar, dots_center, kDotsCenterY, model.page_count, model.page_index,
                    Color::white);
 
     int x = kEdge;

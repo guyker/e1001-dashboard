@@ -311,6 +311,34 @@ void test_scheduleRejectsInvalidScheduleBeforeSearching() {
     TEST_ASSERT_FALSE(invalid_result.has_value());
 }
 
+void test_wakeDelayUsesDueUpdateBeforeAnyIdleCheck() {
+    TEST_ASSERT_EQUAL_UINT32(3600, core::wake_delay_seconds(100, 3700, 10).value());
+    TEST_ASSERT_EQUAL_UINT32(1, core::wake_delay_seconds(3699, 3700, 0).value());
+    TEST_ASSERT_EQUAL_UINT32(0, core::wake_delay_seconds(3700, 3700, 10).value());
+    TEST_ASSERT_EQUAL_UINT32(0, core::wake_delay_seconds(3800, 3700, 10).value());
+}
+
+void test_wakeDelayUsesButtonOnlyOrConfiguredIdleTimerWithoutAnUpdate() {
+    TEST_ASSERT_FALSE(core::wake_delay_seconds(100, std::nullopt, 0).has_value());
+    TEST_ASSERT_EQUAL_UINT32(1800, core::wake_delay_seconds(100, std::nullopt, 30).value());
+}
+
+void test_clockRecoveryIsDueImmediatelyWithoutAComparableFailure() {
+    TEST_ASSERT_EQUAL_INT64(100, core::clock_recovery_due(100, std::nullopt));
+    TEST_ASSERT_EQUAL_INT64(100, core::clock_recovery_due(100, 101));
+}
+
+void test_clockRecoveryKeepsTheSameDeadlineAfterAnEarlyWake() {
+    constexpr std::int64_t kFailedAt = 0;
+    constexpr std::int64_t kDueAt = 3600;
+    const auto deadline = core::clock_recovery_due(100, kFailedAt);
+    TEST_ASSERT_EQUAL_INT64(kDueAt, deadline);
+    TEST_ASSERT_EQUAL_UINT32(3500, core::wake_delay_seconds(100, deadline, 0).value());
+    TEST_ASSERT_EQUAL_INT64(kDueAt, core::clock_recovery_due(kDueAt - 1, kFailedAt));
+    TEST_ASSERT_EQUAL_INT64(kDueAt, core::clock_recovery_due(kDueAt, kFailedAt));
+    TEST_ASSERT_EQUAL_UINT32(0, core::wake_delay_seconds(kDueAt, deadline, 0).value());
+}
+
 void setUp() {}
 void tearDown() {}
 
@@ -338,5 +366,9 @@ int main() {
     RUN_TEST(test_scheduleRejectsInvalidCalendarFromTimezoneConverter);
     RUN_TEST(test_scheduleReturnsNoUpdateWhenTimezoneConversionFails);
     RUN_TEST(test_scheduleRejectsInvalidScheduleBeforeSearching);
+    RUN_TEST(test_wakeDelayUsesDueUpdateBeforeAnyIdleCheck);
+    RUN_TEST(test_wakeDelayUsesButtonOnlyOrConfiguredIdleTimerWithoutAnUpdate);
+    RUN_TEST(test_clockRecoveryIsDueImmediatelyWithoutAComparableFailure);
+    RUN_TEST(test_clockRecoveryKeepsTheSameDeadlineAfterAnEarlyWake);
     return UNITY_END();
 }
